@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Mushbox — Family Locations (Admin)</title>
+
+<!-- =====================================================================
+     FAMILY LOCATIONS EDITOR
+     ---------------------------------------------------------------------
+     Edits home / away in /family.js and commits it straight to GitHub,
+     so the live map updates about a minute later. No GitHub Desktop needed.
+
+     ONE-TIME SETUP: a GitHub fine-grained token for THIS repo only
+       github.com -> Settings -> Developer settings -> Personal access tokens
+       -> Fine-grained tokens -> Generate new token
+         Repository access: Only select repositories -> mushr00msauce.github.io
+         Permissions -> Repository -> Contents: Read and write
+       Paste it into the box on this page. It's kept only in this browser.
+
+     Like everything under /admin/, this page relies on Cloudflare Access
+     on themushbox.com/admin/* — see admin/index.html.
+     ===================================================================== -->
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Space+Mono:wght@400;700&family=Orbitron:wght@700;900&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet">
+
+<style>
+  :root{
+    --black:#060810; --navy:#0A1535; --royal:#1E6FFF; --sky:#4DB8FF; --white:#fff;
+    --red:#ff3b4e; --red-soft:#ff5a6a; --amber:#F5A623; --green:#3ddc84;
+    --edge:rgba(77,184,255,.28); --panel:rgba(10,21,53,.94); --dim:#7f92b8;
+    --font:"Space Grotesk",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    --mono:"Space Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--black);color:var(--white);font-family:var(--font);}
+  #map{position:fixed;inset:0;background:var(--black);z-index:0;}
+  .leaflet-container{background:#05070e;font-family:var(--font);}
+  .leaflet-control-attribution{background:rgba(6,8,16,.7)!important;color:#5b6b8f!important;font-size:10px;}
+  .leaflet-control-attribution a{color:#7f92b8!important;}
+  .leaflet-bar a{background:var(--navy);color:#cfe0ff;border-color:rgba(77,184,255,.25);}
+
+  .panel{position:fixed;z-index:1000;top:14px;left:14px;width:min(380px,calc(100vw - 28px));
+    max-height:calc(100vh - 28px);overflow-y:auto;background:var(--panel);
+    -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+    border:1px solid var(--edge);border-radius:16px;padding:16px 17px 14px;
+    box-shadow:0 22px 50px -24px rgba(0,0,0,.85);}
+  .panel h1{margin:0 0 3px;font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+  .sub{margin:0 0 12px;font-size:11px;color:var(--dim);line-height:1.5}
+  .backlink{display:inline-flex;margin:0 0 10px;font-family:var(--mono);font-size:10.5px;color:var(--dim);text-decoration:none}
+  .backlink:hover{color:var(--sky)}
+  .hidden{display:none!important}
+
+  label.lbl{display:block;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0 0 5px}
+  input[type=text],input[type=password],input[type=date],input[type=search]{width:100%;font-family:var(--font);font-size:13px;
+    background:rgba(6,8,16,.55);border:1px solid var(--edge);border-radius:9px;color:#fff;padding:8px 10px}
+  input:focus{outline:none;border-color:var(--sky)}
+  input[type=date]{color-scheme:dark}
+  .field{margin-bottom:10px}
+
+  .btn{font-family:var(--font);font-size:13px;font-weight:700;color:#fff;background:var(--royal);
+    border:1px solid var(--royal);border-radius:10px;padding:9px 12px;cursor:pointer}
+  .btn:hover:not(:disabled){background:var(--sky);color:#04122b}
+  .btn:disabled{opacity:.4;cursor:not-allowed}
+  .btn.ghost{background:transparent;border-color:var(--edge);color:#cfe0ff}
+  .btn.ghost:hover:not(:disabled){border-color:var(--sky);background:rgba(77,184,255,.12);color:#fff}
+  .btn.warn{background:transparent;border-color:rgba(255,90,106,.45);color:var(--red-soft)}
+  .btn.warn:hover:not(:disabled){background:var(--red);color:#fff}
+  .btn.full{width:100%}
+  .row{display:flex;gap:8px}
+  .row > *{flex:1}
+
+  .status{font-family:var(--mono);font-size:10.5px;min-height:14px;margin:8px 0 0;color:var(--dim);line-height:1.5}
+  .status.ok{color:var(--green)} .status.err{color:var(--red-soft)}
+
+  .people{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+  .person{display:flex;align-items:center;gap:8px;background:rgba(30,111,255,.08);border:1px solid transparent;
+    border-radius:9px;padding:8px 10px;cursor:pointer;text-align:left;color:inherit;font:inherit;width:100%}
+  .person:hover{border-color:var(--edge)}
+  .person .nm{font-weight:700;font-size:13px;flex:0 0 auto;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .person .loc{font-family:var(--mono);font-size:11px;color:var(--sky);flex:1;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .person .loc .aw{color:var(--amber)}
+  .person.builder .nm::after{content:" (you)";color:var(--dim);font-weight:500}
+
+  .who{font-size:18px;font-weight:700;margin:0 0 2px}
+  .now{font-family:var(--mono);font-size:11px;color:var(--dim);margin:0 0 12px;line-height:1.6}
+  .now b{color:var(--sky);font-weight:400} .now b.aw{color:var(--amber)}
+
+  .modes{display:flex;gap:6px;margin-bottom:12px}
+  .modes button{flex:1;font-family:var(--font);font-size:12px;font-weight:700;padding:8px 6px;border-radius:9px;
+    border:1px solid var(--edge);background:transparent;color:#cfe0ff;cursor:pointer}
+  .modes button.on{background:var(--royal);border-color:var(--royal);color:#fff}
+  .modes button.on.away{background:var(--amber);border-color:var(--amber);color:#1a1200}
+
+  .results{display:flex;flex-direction:column;gap:4px;margin:6px 0 10px}
+  .results button{text-align:left;font-family:var(--font);font-size:12px;color:#dfe9ff;background:rgba(6,8,16,.5);
+    border:1px solid rgba(77,184,255,.15);border-radius:8px;padding:7px 9px;cursor:pointer}
+  .results button:hover{border-color:var(--sky)}
+  .results small{display:block;color:var(--dim);font-size:10.5px;margin-top:2px}
+  .picked{font-family:var(--mono);font-size:11px;color:var(--sky);margin:0 0 10px;min-height:14px}
+  .picked.empty{color:var(--dim)}
+  .hint{font-size:10.5px;color:var(--dim);margin:-4px 0 10px;line-height:1.5}
+  .divider{margin:14px 0 12px;border-top:1px solid rgba(77,184,255,.14)}
+
+  .dot{width:16px;height:16px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 12px 3px rgba(77,184,255,.8);background:var(--sky)}
+  .dot.away{background:var(--amber);box-shadow:0 0 12px 3px rgba(245,166,35,.85)}
+  .dot.ghost{background:#55607a;box-shadow:none;border-color:#9aa6c2;opacity:.8}
+
+  @media (max-width:720px){
+    .panel{top:auto;bottom:10px;left:10px;width:calc(100vw - 20px);max-height:60vh}
+  }
+</style>
+<link rel="stylesheet" href="/assets/css/site-theme.css">
+</head>
+<body>
+<header class="mbx-site-header">
+  <div class="mbx-site-header-inner">
+    <a class="mbx-brand" href="/" aria-label="Mushbox home">
+      <img src="/assets/img/mushbox-logo.png" alt="" class="mbx-brand-logo">
+      <span class="mbx-brand-name">MUSHBOX</span>
+    </a>
+    <nav class="mbx-site-nav" id="mbx-site-nav" aria-label="Site">
+      <a href="/">Home</a>
+      <a href="/map.html">Live Map</a>
+    </nav>
+  </div>
+</header>
+
+<div id="map" role="application" aria-label="Pick a location"></div>
+
+<div class="panel">
+  <a class="backlink" href="./index.html">&larr; Admin home</a>
+  <h1>Family Locations</h1>
+  <p class="sub">Pick someone, search a place (or tap the map), save. It commits to
+    <code>family.js</code> on GitHub and the live map picks it up in about a minute.</p>
+
+  <!-- ---------- one-time token ---------- -->
+  <div id="tokenBox" class="hidden">
+    <div class="field">
+      <label class="lbl" for="tokenIn">GitHub token (one time, this browser only)</label>
+      <input type="password" id="tokenIn" placeholder="github_pat_…" autocomplete="off">
+    </div>
+    <p class="hint">Fine-grained token → only the <b>mushr00msauce.github.io</b> repo →
+      Contents: <b>Read and write</b>. Setup steps are in the comment at the top of this file.</p>
+    <button type="button" class="btn full" id="tokenSave">Save token</button>
+  </div>
+
+  <!-- ---------- list ---------- -->
+  <div id="listView" class="hidden">
+    <input type="search" id="filter" placeholder="Search family…" autocomplete="off">
+    <div class="people" id="people"></div>
+    <div class="divider"></div>
+    <div class="row">
+      <button type="button" class="btn ghost" id="reload">↻ Reload</button>
+      <button type="button" class="btn ghost" id="forget">Forget token</button>
+    </div>
+  </div>
+
+  <!-- ---------- editor ---------- -->
+  <div id="editView" class="hidden">
+    <button type="button" class="btn ghost" id="back" style="padding:5px 10px;font-size:11px;margin-bottom:10px">&larr; Everyone</button>
+    <p class="who" id="who"></p>
+    <p class="now" id="now"></p>
+
+    <div class="modes">
+      <button type="button" data-mode="away" class="on away">✈️ Traveling</button>
+      <button type="button" data-mode="home">🏠 Move home base</button>
+    </div>
+
+    <div class="field">
+      <label class="lbl" for="placeQ">Where?</label>
+      <div class="row">
+        <input type="search" id="placeQ" placeholder="e.g. Tampa, FL" autocomplete="off" style="flex:3">
+        <button type="button" class="btn" id="placeGo" style="flex:1">Find</button>
+      </div>
+    </div>
+    <div class="results" id="results"></div>
+    <p class="picked empty" id="picked">Nothing picked yet — search, or tap the map.</p>
+
+    <div class="field">
+      <label class="lbl" for="labelIn">Label on the map</label>
+      <input type="text" id="labelIn" placeholder="Tampa, FL" autocomplete="off">
+    </div>
+
+    <div class="field" id="untilWrap">
+      <label class="lbl" for="untilIn">Back home on <span style="text-transform:none;opacity:.7">(optional — switches back automatically)</span></label>
+      <input type="date" id="untilIn">
+    </div>
+
+    <button type="button" class="btn full" id="save" disabled>Save</button>
+    <button type="button" class="btn warn full hidden" id="sendHome" style="margin-top:8px">🏠 Back home now (clear travel)</button>
+  </div>
+
+  <p class="status" id="status"></p>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var OWNER = "mushr00msauce", REPO = "mushr00msauce.github.io", BRANCH = "main", PATH = "family.js";
+  var TOKEN_KEY = "mushbox_gh_token";
+  var API = "https://api.github.com/repos/" + OWNER + "/" + REPO + "/contents/" + PATH;
+
+  var $ = function(id){ return document.getElementById(id); };
+  function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  function token(){ try{ return localStorage.getItem(TOKEN_KEY) || ""; }catch(e){ return ""; } }
+  function setStatus(msg, cls){ var s = $("status"); s.textContent = msg || ""; s.className = "status" + (cls ? " " + cls : ""); }
+  function show(view){ ["tokenBox","listView","editView"].forEach(function(v){ $(v).classList.toggle("hidden", v !== view); }); }
+
+  // ---------- map ----------
+  var map = L.map("map", { zoomControl:false, worldCopyJump:true }).setView([39.5, -98.35], 4);
+  L.control.zoom({ position:"bottomright" }).addTo(map);
+  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+    subdomains:"abcd", maxZoom:19,
+    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+  }).addTo(map);
+  function dotIcon(cls){ return L.divIcon({ className:"", iconSize:[16,16], iconAnchor:[8,8], html:'<div class="dot ' + cls + '"></div>' }); }
+  var pickMarker = null, oldMarker = null;
+
+  // ---------- family.js load / save ----------
+  var file = { text:"", sha:"" }, fam = null, current = null, mode = "away", picked = null;
+
+  function b64decode(b64){
+    var bin = atob(b64.replace(/\n/g,"")), bytes = new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+  function b64encode(str){
+    var bytes = new TextEncoder().encode(str), bin = "";
+    for(var i=0;i<bytes.length;i+=0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i+0x8000));
+    return btoa(bin);
+  }
+  function gh(method, body){
+    var opts = { method:method, headers:{ "Accept":"application/vnd.github+json",
+      "Authorization":"Bearer " + token(), "X-GitHub-Api-Version":"2022-11-28" } };
+    if(body){ opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+    var url = method === "GET" ? API + "?ref=" + BRANCH + "&t=" + Date.now() : API;
+    return fetch(url, opts).then(function(r){
+      return r.json().catch(function(){ return {}; }).then(function(j){
+        if(!r.ok){
+          var m = j.message || ("HTTP " + r.status);
+          if(r.status === 401) m = "GitHub rejected the token (expired or wrong). Tap Forget token and paste a new one.";
+          if(r.status === 403 || r.status === 404) m = "Token can't reach the repo — it needs Contents: Read and write on mushr00msauce.github.io.";
+          if(r.status === 409) m = "family.js changed on GitHub while you were editing. Reloaded — try again.";
+          var e = new Error(m); e.status = r.status; throw e;
+        }
+        return j;
+      });
+    });
+  }
+  // Run just the data part of family.js in a sandbox to read the raw values.
+  function parseFamily(text){
+    var cut = text.indexOf("/* ---- helpers");
+    var src = cut > 0 ? text.slice(0, cut) : text;
+    var win = {};
+    new Function("window", src)(win);
+    if(!win.MUSHBOX_FAMILY || !Array.isArray(win.MUSHBOX_FAMILY.members)) throw new Error("Couldn't read the roster in family.js.");
+    return win.MUSHBOX_FAMILY;
+  }
+  function load(){
+    setStatus("Loading family.js from GitHub…");
+    return gh("GET").then(function(j){
+      file.text = b64decode(j.content); file.sha = j.sha;
+      fam = parseFamily(file.text);
+      setStatus("");
+      renderList();
+    }).catch(function(e){ setStatus(e.message, "err"); if(e.status === 401) show("tokenBox"); });
+  }
+
+  // ---------- value helpers ----------
+  function awayParts(p){
+    if(!p.away) return null;
+    var a = p.away;
+    if(Array.isArray(a) && typeof a[1] === "string" && /^\d{4}-/.test(a[1])) return { place:a[0], until:a[1] };
+    return { place:a, until:null };
+  }
+  function awayActive(p){ var a = awayParts(p); return !!a && (!a.until || new Date().toISOString().slice(0,10) <= a.until); }
+  function placeLabel(v){ return Array.isArray(v) ? (v[2] || (v[0] + ", " + v[1])) : String(v || "—"); }
+  function lit(v){
+    if(Array.isArray(v)) return "[" + v.map(lit).join(", ") + "]";
+    if(typeof v === "number") return String(Math.round(v * 10000) / 10000);
+    return JSON.stringify(v);
+  }
+  function serialize(obj){
+    return "{ " + Object.keys(obj).filter(function(k){ return obj[k] !== undefined; })
+      .map(function(k){ return k + ":" + lit(obj[k]); }).join(", ") + " }";
+  }
+  // Swap one person's { … } in the file text, leaving everything else byte-for-byte.
+  function replaceEntry(text, name, newObj){
+    var lines = text.split("\n");
+    var re = new RegExp('\\{\\s*name\\s*:\\s*["\']' + name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&") + '["\']');
+    for(var i=0;i<lines.length;i++){
+      var m = lines[i].match(re);
+      if(m){
+        var start = m.index, end = lines[i].lastIndexOf("}");
+        if(end < start) break;
+        lines[i] = lines[i].slice(0, start) + serialize(newObj) + lines[i].slice(end + 1);
+        return lines.join("\n");
+      }
+    }
+    throw new Error("Couldn't find " + name + "'s line in family.js.");
+  }
+
+  // ---------- list ----------
+  function renderList(){
+    show("listView");
+    var q = $("filter").value.trim().toLowerCase();
+    var all = (fam.builder ? [Object.assign({ _builder:true }, fam.builder)] : []).concat(fam.members);
+    $("people").innerHTML = all.filter(function(p){ return !q || p.name.toLowerCase().indexOf(q) > -1; })
+      .map(function(p){
+        var loc = awayActive(p)
+          ? '<span class="aw">✈️ ' + esc(placeLabel(awayParts(p).place)) + '</span>'
+          : esc(placeLabel(p.home));
+        return '<button type="button" class="person' + (p._builder ? " builder" : "") + '" data-name="' + esc(p.name) + '">'
+          + '<span class="nm">' + esc(p.name) + '</span><span class="loc">' + loc + '</span></button>';
+      }).join("") || '<div class="sub">Nobody matches.</div>';
+  }
+  $("filter").addEventListener("input", renderList);
+  $("people").addEventListener("click", function(ev){
+    var b = ev.target.closest("[data-name]"); if(b) openEditor(b.getAttribute("data-name"));
+  });
+
+  // ---------- editor ----------
+  function findPerson(name){
+    if(fam.builder && fam.builder.name === name) return { obj:fam.builder, builder:true };
+    for(var i=0;i<fam.members.length;i++) if(fam.members[i].name === name) return { obj:fam.members[i], builder:false };
+    return null;
+  }
+  function openEditor(name){
+    current = findPerson(name); if(!current) return;
+    var p = current.obj, a = awayParts(p);
+    $("who").textContent = p.name;
+    var html = 'Home: <b>' + esc(placeLabel(p.home)) + '</b>';
+    if(a) html += '<br>' + (awayActive(p) ? 'Traveling: ' : 'Old trip (ended): ') + '<b class="aw">' + esc(placeLabel(a.place)) + '</b>'
+      + (a.until ? ' until ' + esc(a.until) : ' until you clear it');
+    $("now").innerHTML = html;
+    $("sendHome").classList.toggle("hidden", !a);
+    // builder has no away support in family.js helpers — home only
+    document.querySelector('.modes [data-mode="away"]').classList.toggle("hidden", current.builder);
+    setMode(current.builder ? "home" : "away");
+    $("placeQ").value = ""; $("results").innerHTML = ""; $("labelIn").value = ""; $("untilIn").value = "";
+    clearPick();
+    if(oldMarker){ map.removeLayer(oldMarker); oldMarker = null; }
+    var cur = awayActive(p) ? a.place : p.home;
+    if(Array.isArray(cur)){ oldMarker = L.marker([cur[0], cur[1]], { icon:dotIcon("ghost") }).addTo(map); map.setView([cur[0], cur[1]], 6); }
+    setStatus("");
+    show("editView");
+    setTimeout(function(){ $("placeQ").focus(); }, 50);
+  }
+  function setMode(m){
+    mode = m;
+    document.querySelectorAll(".modes button").forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-mode") === m); });
+    $("untilWrap").classList.toggle("hidden", m !== "away");
+    $("save").textContent = m === "away" ? "Save trip" : "Save new home base";
+    if(pickMarker) pickMarker.setIcon(dotIcon(m === "away" ? "away" : ""));
+  }
+  document.querySelectorAll(".modes button").forEach(function(b){
+    b.addEventListener("click", function(){ setMode(b.getAttribute("data-mode")); });
+  });
+  $("back").addEventListener("click", function(){ clearPick(); if(oldMarker){ map.removeLayer(oldMarker); oldMarker = null; } renderList(); setStatus(""); });
+
+  function clearPick(){
+    picked = null; if(pickMarker){ map.removeLayer(pickMarker); pickMarker = null; }
+    $("picked").className = "picked empty"; $("picked").textContent = "Nothing picked yet — search, or tap the map.";
+    updateSave();
+  }
+  function setPick(lat, lng, label){
+    picked = { lat:lat, lng:lng };
+    if(pickMarker) map.removeLayer(pickMarker);
+    pickMarker = L.marker([lat, lng], { icon:dotIcon(mode === "away" ? "away" : ""), draggable:true, zIndexOffset:2000 }).addTo(map);
+    pickMarker.on("dragend", function(){ var ll = pickMarker.getLatLng(); picked = { lat:ll.lat, lng:ll.lng }; showPicked(); });
+    if(label != null) $("labelIn").value = label;
+    showPicked(); updateSave();
+  }
+  function showPicked(){
+    $("picked").className = "picked";
+    $("picked").textContent = picked.lat.toFixed(4) + ", " + picked.lng.toFixed(4) + "  (drag the dot to fine-tune)";
+  }
+  function updateSave(){ $("save").disabled = !(picked && $("labelIn").value.trim()); }
+  $("labelIn").addEventListener("input", updateSave);
+
+  map.on("click", function(ev){
+    if($("editView").classList.contains("hidden")) return;
+    setPick(ev.latlng.lat, ev.latlng.lng, $("labelIn").value ? null : "");
+    reverseLabel(ev.latlng.lat, ev.latlng.lng);
+  });
+
+  // ---------- place search (OpenStreetMap Nominatim — free, no key) ----------
+  var US = {"Alabama":"AL","Alaska":"AK","Arizona":"AZ","Arkansas":"AR","California":"CA","Colorado":"CO","Connecticut":"CT","Delaware":"DE","District of Columbia":"DC","Florida":"FL","Georgia":"GA","Hawaii":"HI","Idaho":"ID","Illinois":"IL","Indiana":"IN","Iowa":"IA","Kansas":"KS","Kentucky":"KY","Louisiana":"LA","Maine":"ME","Maryland":"MD","Massachusetts":"MA","Michigan":"MI","Minnesota":"MN","Mississippi":"MS","Missouri":"MO","Montana":"MT","Nebraska":"NE","Nevada":"NV","New Hampshire":"NH","New Jersey":"NJ","New Mexico":"NM","New York":"NY","North Carolina":"NC","North Dakota":"ND","Ohio":"OH","Oklahoma":"OK","Oregon":"OR","Pennsylvania":"PA","Rhode Island":"RI","South Carolina":"SC","South Dakota":"SD","Tennessee":"TN","Texas":"TX","Utah":"UT","Vermont":"VT","Virginia":"VA","Washington":"WA","West Virginia":"WV","Wisconsin":"WI","Wyoming":"WY"};
+  function niceLabel(r){
+    var a = r.address || {};
+    var town = a.city || a.town || a.village || a.hamlet || a.suburb || a.county || r.name || "";
+    if(a.country_code === "us"){ var st = US[a.state] || a.state || ""; return [town, st].filter(Boolean).join(", "); }
+    return [town, a.country].filter(Boolean).join(", ");
+  }
+  function search(){
+    var q = $("placeQ").value.trim(); if(!q) return;
+    $("results").innerHTML = '<div class="sub">Searching…</div>';
+    fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&q=" + encodeURIComponent(q),
+          { headers:{ "Accept-Language":"en" } })
+      .then(function(r){ return r.json(); })
+      .then(function(list){
+        if(!list.length){ $("results").innerHTML = '<div class="sub">No matches — try "City, ST" or tap the map.</div>'; return; }
+        $("results").innerHTML = list.map(function(r, i){
+          return '<button type="button" data-i="' + i + '">' + esc(niceLabel(r)) + '<small>' + esc(r.display_name) + '</small></button>';
+        }).join("");
+        $("results").onclick = function(ev){
+          var b = ev.target.closest("[data-i]"); if(!b) return;
+          var r = list[+b.getAttribute("data-i")];
+          setPick(+r.lat, +r.lon, niceLabel(r));
+          map.setView([+r.lat, +r.lon], 10);
+          $("results").innerHTML = "";
+        };
+        if(list.length === 1) $("results").querySelector("button").click();
+      })
+      .catch(function(){ $("results").innerHTML = '<div class="sub">Search failed — tap the map instead.</div>'; });
+  }
+  function reverseLabel(lat, lng){
+    fetch("https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=10&lat=" + lat + "&lon=" + lng,
+          { headers:{ "Accept-Language":"en" } })
+      .then(function(r){ return r.json(); })
+      .then(function(r){ if(r && r.address && !$("labelIn").value.trim()){ $("labelIn").value = niceLabel(r); updateSave(); } })
+      .catch(function(){});
+  }
+  $("placeGo").addEventListener("click", search);
+  $("placeQ").addEventListener("keydown", function(ev){ if(ev.key === "Enter"){ ev.preventDefault(); search(); } });
+
+  // ---------- save ----------
+  function commit(build, message){
+    var name = current.obj.name;
+    $("save").disabled = true; $("sendHome").disabled = true;
+    setStatus("Saving to GitHub…");
+    // always start from the newest copy so nothing else gets overwritten
+    return gh("GET").then(function(j){
+      file.text = b64decode(j.content); file.sha = j.sha; fam = parseFamily(file.text);
+      var p = findPerson(name); if(!p) throw new Error(name + " isn't in family.js anymore.");
+      var copy = {}; Object.keys(p.obj).forEach(function(k){ copy[k] = p.obj[k]; });
+      build(copy);
+      var newText = replaceEntry(file.text, name, copy);
+      return gh("PUT", { message:message, content:b64encode(newText), sha:file.sha, branch:BRANCH });
+    }).then(function(res){
+      file.sha = res.content.sha;
+      return load().then(function(){
+        setStatus("✓ Saved. Live map updates in about a minute. (Pull in GitHub Desktop before your next push.)", "ok");
+      });
+    }).catch(function(e){
+      setStatus(e.message, "err");
+      $("save").disabled = false; $("sendHome").disabled = false;
+      if(e.status === 409) load();
+    });
+  }
+  $("save").addEventListener("click", function(){
+    if(!picked || !current) return;
+    var label = $("labelIn").value.trim();
+    var place = [Math.round(picked.lat*10000)/10000, Math.round(picked.lng*10000)/10000, label];
+    var until = $("untilIn").value;
+    if(mode === "away"){
+      commit(function(o){ o.away = until ? [place, until] : place; },
+        "Location: " + current.obj.name + " traveling in " + label + (until ? " until " + until : ""));
+    } else {
+      commit(function(o){ o.home = place; delete o.away; },
+        "Location: " + current.obj.name + " home base -> " + label);
+    }
+  });
+  $("sendHome").addEventListener("click", function(){
+    if(!current) return;
+    commit(function(o){ delete o.away; }, "Location: " + current.obj.name + " back home");
+  });
+
+  // ---------- token ----------
+  $("tokenSave").addEventListener("click", function(){
+    var t = $("tokenIn").value.trim(); if(!t) return;
+    try{ localStorage.setItem(TOKEN_KEY, t); }catch(e){ setStatus("This browser won't store the token (private mode?).", "err"); return; }
+    $("tokenIn").value = ""; load();
+  });
+  $("forget").addEventListener("click", function(){
+    try{ localStorage.removeItem(TOKEN_KEY); }catch(e){}
+    setStatus("Token forgotten on this browser."); show("tokenBox");
+  });
+  $("reload").addEventListener("click", load);
+
+  if(token()) load(); else show("tokenBox");
+})();
+</script>
+<script src="/assets/js/site-nav.js" defer></script>
+</body>
+</html>
