@@ -97,7 +97,7 @@ window.MUSHBOX_FAMILY = {
     { name:"SneakyBeagle", stage:"active", home:"Maryland" },
     { name:"SweatyPedals", stage:"active", home:"Minnesota" },
     { name:"UluMaika", stage:"active", home:"Los Angeles, CA" },
-    { name:"UncleJPop", stage:"active", home:"Las Vegas, NV" },
+    { name:"UncleJPop", stage:"active", home:"Las Vegas, NV", away:[45.5202, -122.6742, "Portland, OR"] },
     { name:"WoodrowJenkins", stage:"active", home:"Florida" },
     { name:"Xanthe", stage:"active", home:"Los Angeles, CA" },
   ],
