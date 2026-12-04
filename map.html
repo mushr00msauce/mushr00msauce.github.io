@@ -611,7 +611,8 @@
 
 <div class="partnerwatch" id="partnerWatch"></div>
 
-<script src="/family.js?v=20261120a"></script>
+<!-- family.js: fresh copy every minute so location/roster edits show right away -->
+<script>document.write('<script src="/family.js?t='+Math.floor(Date.now()/60000)+'"><\/script>')</script>
 <script>
 (function(){
   "use strict";

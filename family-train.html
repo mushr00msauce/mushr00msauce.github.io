@@ -68,7 +68,8 @@
 </head>
 <body>
 <div id="stage"><div id="track"></div><div id="ties"></div><div id="rail"></div></div>
-<script src="family.js"></script>
+<!-- family.js: fresh copy every minute so location/roster edits show right away -->
+<script>document.write('<script src="family.js?t='+Math.floor(Date.now()/60000)+'"><\/script>')</script>
 <script>
 (function(){
   const WORKER = "https://mushbox-live.wkennedy74.workers.dev";
