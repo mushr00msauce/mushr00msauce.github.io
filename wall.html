@@ -74,7 +74,9 @@
   }
 
   /* ---------- header ---------- */
-  header{
+  /* Scoped to the wall's own command bar. A bare `header{}` rule would
+     also restyle the shared .mbx-site-header and inflate its height. */
+  #wallHeader{
     display:flex; align-items:center; gap:16px;
     padding: 14px 20px;
     background: linear-gradient(180deg, rgba(10,21,53,.95), rgba(6,13,36,.85));
@@ -83,6 +85,7 @@
     flex-wrap: wrap;
     flex-shrink:0;
   }
+  .mbx-site-header{ flex-shrink:0; }
   .brand{ display:flex; align-items:center; gap:10px; margin-right:auto; }
   .brand .dot{
     width:9px; height:9px; border-radius:50%;
@@ -124,6 +127,25 @@
   .btn.primary{ border-color: var(--accent); color: var(--sky); }
   .btn:disabled{ opacity:.35; cursor:default; }
   .btn:disabled:hover{ border-color:var(--panel-border); color:var(--text); }
+  /* TV remotes move focus with a D-pad, so every control needs a ring
+     that stays visible on :focus (some TV browsers never match
+     :focus-visible). */
+  .btn:focus,
+  .btn:focus-visible,
+  select.btn:focus,
+  select.btn:focus-visible,
+  .icon-btn:focus,
+  .icon-btn:focus-visible,
+  .btn.toggle:focus-within{
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+    border-color: var(--sky);
+  }
+  .icon-btn:focus,
+  .icon-btn:focus-visible{
+    color: var(--sky);
+    border-radius: 4px;
+  }
 
   select.btn{ padding-right:6px; }
 
@@ -141,6 +163,11 @@
     border-width:0 2px 2px 0; transform:rotate(45deg);
   }
   .btn.toggle:has(input:checked){ border-color: var(--accent-dim); color: var(--accent); }
+  .btn.toggle input:focus,
+  .btn.toggle input:focus-visible{
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
 
   /* ---------- error / status banner ---------- */
   #banner{
@@ -301,6 +328,12 @@
     font-size:13px; padding:2px 4px; flex-shrink:0; line-height:1;
   }
   .tile .icon-btn:hover{ color: var(--accent); }
+  .tile .icon-btn:focus,
+  .tile .icon-btn:focus-visible{
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+    color: var(--sky);
+  }
 
   /* HUD-style camera tag rather than a solid marketing-color pill — a
      small colored status dot carries the platform, the tag itself stays
@@ -344,11 +377,51 @@
   }
 
   /* ---------- footer / expand strip ---------- */
-  footer{
+  /* Scoped to #wallFooter so the shared .mbx-site-footer is not turned
+     into a second 130px flex strip that steals the grid's height. */
+  #wallFooter{
     padding: 10px 20px 14px; display:flex; justify-content:center;
     flex-shrink:0; max-height:130px; overflow-y:auto;
   }
-  footer.empty{ display:none; }
+  #wallFooter.empty{ display:none; }
+  /* This page is a viewport-locked monitor (body is 100vh, overflow
+     hidden). The shared site footer can never be scrolled into use
+     here, and leaving it in the flex column steals height from the
+     grid at every viewport size — hide it on the wall entirely. */
+  .mbx-site-footer{
+    display:none !important;
+    margin:0; padding:0; height:0; overflow:hidden;
+    flex: 0 0 0;
+  }
+
+  /* ---------- TV / kiosk mode ----------
+     html.tv-mode is set from ?tv / ?tv=1, a Fire TV or Silk user agent,
+     or a short TV-like viewport. Stream tiles then take essentially the
+     whole screen: site chrome is gone, the command bar is slim, and the
+     up-next chip strip is hidden so it cannot steal height. */
+  html.tv-mode .mbx-site-header{ display:none !important; }
+  html.tv-mode #wallHeader{
+    padding: 6px 10px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+  html.tv-mode #wallHeader .brand h1{ font-size: 12px; letter-spacing:.08em; }
+  html.tv-mode #wallHeader .brand small{ display:none; }
+  html.tv-mode #wallHeader .stat{ font-size:9px; }
+  html.tv-mode #wallHeader .stat b{ font-size:12px; }
+  html.tv-mode #wallHeader .btn{ padding: 6px 10px; font-size: 11px; }
+  html.tv-mode main{ padding: 6px; gap: 6px; }
+  html.tv-mode #grid{
+    perspective: none;
+    gap: 8px;
+    align-content: center;
+  }
+  html.tv-mode #wallFooter{
+    padding: 4px 10px 6px;
+    max-height: none;
+  }
+  html.tv-mode #upNext{ display:none; }
+  html.tv-mode .tile{ transition: none; }
   .up-next{
     display:flex; flex-wrap:wrap; gap:8px; justify-content:center;
     margin-top: 8px; max-width: 900px;
@@ -370,6 +443,29 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/css/site-theme.css">
+<script>
+/* Apply TV/kiosk mode before first paint so Fire TV / short viewports
+   never flash the full site chrome and then shrink the tiles. */
+(function(){
+  try{
+    var q = new URLSearchParams(location.search);
+    var forced = null;
+    if (q.has("tv")){
+      var v = String(q.get("tv") || "").toLowerCase();
+      forced = !(v === "0" || v === "false" || v === "off" || v === "no");
+    }
+    var ua = navigator.userAgent || "";
+    var fireTv = /AFT[A-Z0-9]+/i.test(ua) || /Silk\//i.test(ua) ||
+      /Fire\s?TV/i.test(ua) || /AmazonWebAppPlatform/i.test(ua);
+    var h = window.innerHeight, w = window.innerWidth;
+    // 960x540 is Fire TV Silk's usual CSS viewport. Do not treat a
+    // 1280x720 desktop window as a TV from height alone.
+    var shortTv = h <= 600 || (h <= 720 && w <= 1100);
+    var on = forced !== null ? forced : (fireTv || shortTv);
+    if (on) document.documentElement.classList.add("tv-mode");
+  } catch(e){}
+})();
+</script>
 </head>
 <body>
 <header class="mbx-site-header">
@@ -385,7 +481,7 @@
 </header>
 
 
-<header>
+<header id="wallHeader">
   <div class="brand">
     <span class="dot"></span>
     <div>
@@ -401,7 +497,7 @@
     <input type="checkbox" id="irlOnly"> IRL only
   </label>
   <select id="gridSize" class="btn" title="Wall size"></select>
-  <button id="refreshBtn" class="btn" title="Refresh now">⟳ Refresh</button>
+  <button id="refreshBtn" class="btn" type="button" title="Refresh now">⟳ Refresh</button>
 </header>
 
 <div id="banner"></div>
@@ -421,7 +517,7 @@
 
 <footer id="wallFooter">
   <div style="display:flex; flex-direction:column; align-items:center; gap:6px;">
-    <button id="moreBtn" class="btn primary" style="display:none;">Show more</button>
+    <button id="moreBtn" class="btn primary" type="button" style="display:none;">Show more</button>
     <div id="upNext" class="up-next"></div>
   </div>
 </footer>
@@ -451,6 +547,45 @@
   const POLL_MS = 60_000;       // matches the worker's own 60s edge cache
   const AVATAR_POLL_MS = 10 * 60_000; // avatars/names change rarely
   const TIERS = [4, 9, 16, 25];  // "Show more" steps before "all"
+
+  // ---- TV / kiosk mode ------------------------------------------------
+  // ?tv or ?tv=1 forces the mode on; ?tv=0 forces it off. Otherwise it
+  // auto-enables for Fire TV / Silk user agents and for short TV-like
+  // viewports (Fire TV Silk commonly reports ~960x540 CSS px). A
+  // 1280x720 desktop window is left in the normal layout.
+  function tvQueryOverride(){
+    try{
+      const params = new URLSearchParams(location.search);
+      if (!params.has("tv")) return null;
+      const v = String(params.get("tv") || "").toLowerCase();
+      if (v === "0" || v === "false" || v === "off" || v === "no") return false;
+      return true;
+    } catch(e){ return null; }
+  }
+  function isFireTvUa(){
+    const ua = navigator.userAgent || "";
+    return /AFT[A-Z0-9]+/i.test(ua) || /Silk\//i.test(ua) ||
+      /Fire\s?TV/i.test(ua) || /AmazonWebAppPlatform/i.test(ua);
+  }
+  function isShortTvViewport(){
+    const h = window.innerHeight, w = window.innerWidth;
+    return h <= 600 || (h <= 720 && w <= 1100);
+  }
+  function shouldUseTvMode(){
+    const forced = tvQueryOverride();
+    if (forced !== null) return forced;
+    return isFireTvUa() || isShortTvViewport();
+  }
+  function isTvMode(){
+    return document.documentElement.classList.contains("tv-mode");
+  }
+  function applyTvMode(){
+    const on = shouldUseTvMode();
+    document.documentElement.classList.toggle("tv-mode", on);
+    document.body.classList.toggle("tv-mode", on);
+    return on;
+  }
+  applyTvMode();
 
   // ---- state ----------------------------------------------------------
   let liveByLogin = new Map();   // login -> live entry from the worker
@@ -503,27 +638,45 @@
   // fits — same idea as Zoom/Discord "gallery view" sizing.
   const TILE_ASPECT = 16 / 9;   // video area only — the bar below is fixed-height
   const TILE_BAR_H = 36;        // must match .tile .bar's CSS height
-  const GRID_GAP = 12;          // must match #grid's CSS gap
   const HERO_MIN_COUNT = 3;     // need at least this many tiles before a 2x2 hero makes sense
   const HERO_EXTRA_SLOTS = 3;   // a 2x2 span = 4 cells for 1 tile, i.e. 3 "extra" over a normal 1x1
   let lastVisible = [];         // logins in rank order, from the most recent render()
 
+  function gridGap(){
+    const raw = getComputedStyle(gridEl).gap || getComputedStyle(gridEl).rowGap;
+    const n = parseFloat(raw);
+    return Number.isFinite(n) ? n : 12;
+  }
+
   // heroExtra > 0 asks for enough room to also fit one 2x2 spanning tile
   // among `count` total tiles (see layoutGrid). Returns null if nothing
   // fits at all; the hero-aware caller falls back to heroExtra:0 itself.
-  function computeBestGrid(containerW, containerH, count, heroExtra){
+  function computeBestGrid(containerW, containerH, count, heroExtra, fitHeight){
     if (count <= 0 || containerW <= 0 || containerH <= 0) return null;
     heroExtra = heroExtra || 0;
     const effective = count + heroExtra;
+    const gap = gridGap();
     let best = null;
     for (let cols = 1; cols <= count; cols++){
       if (heroExtra > 0 && cols < 2) continue; // hero needs 2 columns to span
       const rows = Math.ceil(effective / cols);
       if (heroExtra > 0 && rows < 2) continue; // hero needs 2 rows to span
-      const tileW = (containerW - GRID_GAP * (cols - 1)) / cols;
+      let tileW = (containerW - gap * (cols - 1)) / cols;
       if (tileW <= 0) continue;
-      const tileH = tileW / TILE_ASPECT + TILE_BAR_H;
-      const totalH = tileH * rows + GRID_GAP * (rows - 1);
+      let tileH = tileW / TILE_ASPECT + TILE_BAR_H;
+      let totalH = tileH * rows + gap * (rows - 1);
+      // On a TV the wall should fill the screen. If 16:9 tiles sized
+      // from the full column width would overflow vertically (typical
+      // for a 2x2 on a 960x540 viewport), shrink them to the available
+      // row height instead of rejecting that column count.
+      if (totalH > containerH + 0.5 && fitHeight){
+        tileH = (containerH - gap * (rows - 1)) / rows;
+        if (tileH <= TILE_BAR_H + 20) continue;
+        tileW = (tileH - TILE_BAR_H) * TILE_ASPECT;
+        const neededW = tileW * cols + gap * (cols - 1);
+        if (neededW > containerW + 0.5) continue;
+        totalH = tileH * rows + gap * (rows - 1);
+      }
       if (totalH <= containerH + 0.5 && (!best || tileW > best.tileW)){
         best = { cols, rows, tileW, tileH };
       }
@@ -534,11 +687,11 @@
     // viewport) — fall back to exactly one row and shrink tiles to
     // whatever height is actually available, then re-check width.
     const rows = 1, cols = count;
-    let tileH = Math.max(TILE_BAR_H + 20, (containerH - GRID_GAP * (rows - 1)) / rows);
+    let tileH = Math.max(TILE_BAR_H + 20, (containerH - gap * (rows - 1)) / rows);
     let tileW = (tileH - TILE_BAR_H) * TILE_ASPECT;
-    const neededW = tileW * cols + GRID_GAP * (cols - 1);
+    const neededW = tileW * cols + gap * (cols - 1);
     if (neededW > containerW){
-      tileW = (containerW - GRID_GAP * (cols - 1)) / cols;
+      tileW = (containerW - gap * (cols - 1)) / cols;
       tileH = tileW / TILE_ASPECT + TILE_BAR_H;
     }
     return { cols, rows, tileW, tileH };
@@ -558,6 +711,14 @@
   function applyDeskTilt(heroLogin){
     const tiles = Array.from(gridEl.querySelectorAll(".tile"));
     if (!tiles.length) return;
+    // The 3D desk curve costs compositing work and a corrective shrink
+    // on weak TV sticks, and the bulge also eats usable tile area.
+    // Skip it entirely in TV/kiosk mode and leave tiles flat.
+    if (isTvMode()){
+      tiles.forEach(t => { t.style.transform = "none"; t.style.transition = "none"; });
+      gridStageEl.style.transform = "";
+      return;
+    }
     // .tile has a `transition: transform .5s ease` (for smooth hero swaps
     // and resizes). That's a problem here: fitTiltedGridToBounds(), called
     // right after this function, measures getBoundingClientRect() on these
@@ -618,10 +779,14 @@
     // then throws off the overflow math on the next pass too.
     gridStageEl.style.transform = "";
     const rect = gridStageEl.getBoundingClientRect();
-    const wantHero = count >= HERO_MIN_COUNT;
-    let best = wantHero ? computeBestGrid(rect.width, rect.height, count, HERO_EXTRA_SLOTS) : null;
+    // Hero spanning looks good on a desktop monitor wall, but on a TV
+    // it leaves empty cells and shrinks the other streams. Keep TV
+    // tiles equal so four lives fill the screen as a 2x2.
+    const tv = isTvMode();
+    const wantHero = !tv && count >= HERO_MIN_COUNT;
+    let best = wantHero ? computeBestGrid(rect.width, rect.height, count, HERO_EXTRA_SLOTS, false) : null;
     const heroActive = !!best;
-    if (!best) best = computeBestGrid(rect.width, rect.height, count, 0);
+    if (!best) best = computeBestGrid(rect.width, rect.height, count, 0, tv);
     if (!best) return;
 
     const heroLogin = heroActive ? visibleLogins[0] : null;
@@ -645,8 +810,10 @@
     });
 
     applyDeskTilt(heroLogin);
-    fitTiltedGridToBounds();
-    restoreTileTransitions();
+    if (!isTvMode()){
+      fitTiltedGridToBounds();
+      restoreTileTransitions();
+    }
   }
 
   // The desk tilt above makes the outer edges of angled tiles bulge
@@ -709,7 +876,10 @@
   let resizeRAF = null;
   window.addEventListener("resize", () => {
     if (resizeRAF) cancelAnimationFrame(resizeRAF);
-    resizeRAF = requestAnimationFrame(() => layoutGrid());
+    resizeRAF = requestAnimationFrame(() => {
+      applyTvMode();
+      layoutGrid();
+    });
   });
 
   function showBanner(msg){
@@ -881,16 +1051,20 @@
       bar.appendChild(viewers);
 
       const soundBtn = document.createElement("button");
+      soundBtn.type = "button";
       soundBtn.className = "icon-btn sound-btn";
       soundBtn.title = "Toggle audio focus";
+      soundBtn.setAttribute("aria-label", "Toggle audio for " + (names[entry.login] || entry.login));
       soundBtn.textContent = entry.login === audioFocusLogin ? "🔊" : "🔇";
       soundBtn.addEventListener("click", () => setAudioFocus(entry.login));
       bar.appendChild(soundBtn);
     }
 
     const openBtn = document.createElement("button");
+    openBtn.type = "button";
     openBtn.className = "icon-btn";
     openBtn.title = "Open channel";
+    openBtn.setAttribute("aria-label", "Open " + (names[entry.login] || entry.login));
     openBtn.textContent = "↗";
     openBtn.addEventListener("click", () => {
       beaconClick(entry.login, entry.platform);
