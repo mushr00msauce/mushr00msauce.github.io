@@ -422,6 +422,47 @@
   }
   html.tv-mode #upNext{ display:none; }
   html.tv-mode .tile{ transition: none; }
+
+  /* ---------- arrange / custom order ---------- */
+  .tile .bar{ cursor: grab; }
+  .tile .arrange-shield{
+    display:none; position:absolute; inset:0; z-index:4;
+    background: rgba(4,8,26,.18);
+  }
+  html.arrange-mode .tile .arrange-shield{ display:block; cursor: grab; }
+  html.arrange-mode .tile iframe{ pointer-events:none; }
+  html.arrange-mode .tile{
+    outline: 1px dashed rgba(77,184,255,.35);
+    outline-offset: 2px;
+  }
+  .tile:focus,
+  .tile:focus-visible{
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+  }
+  .tile.drag-over{
+    outline: 2px solid var(--sky);
+    outline-offset: 3px;
+  }
+  .tile.dragging{ opacity:.55; }
+  .tile.picked-up{
+    outline: 3px solid var(--encoder);
+    outline-offset: 3px;
+    box-shadow: 0 0 0 2px rgba(255,194,77,.35), 0 0 28px rgba(255,194,77,.35);
+  }
+  html.arrange-mode #arrangeBtn{
+    border-color: var(--encoder);
+    color: var(--encoder);
+  }
+  #arrangeHint{
+    display:none; flex-shrink:0;
+    padding: 4px 12px; text-align:center;
+    font-size:11px; letter-spacing:.04em; color: var(--encoder);
+    background: rgba(255,194,77,.08);
+    border-bottom: 1px solid rgba(255,194,77,.25);
+  }
+  html.arrange-mode #arrangeHint{ display:block; }
+  html.tv-mode #arrangeHint{ font-size:10px; padding: 3px 8px; }
   .up-next{
     display:flex; flex-wrap:wrap; gap:8px; justify-content:center;
     margin-top: 8px; max-width: 900px;
@@ -497,9 +538,12 @@
     <input type="checkbox" id="irlOnly"> IRL only
   </label>
   <select id="gridSize" class="btn" title="Wall size"></select>
+  <button id="arrangeBtn" class="btn" type="button" title="Reorder tiles">Arrange</button>
+  <button id="resetOrderBtn" class="btn" type="button" title="Sort by viewer count again" disabled>Reset order</button>
   <button id="refreshBtn" class="btn" type="button" title="Refresh now">⟳ Refresh</button>
 </header>
 
+<div id="arrangeHint">Arrange: drag a tile, or focus it and press OK to pick up, arrows to move, OK to drop. Esc cancels.</div>
 <div id="banner"></div>
 
 <main>
@@ -600,6 +644,17 @@
 
   try { irlOnly = localStorage.getItem("mushbox_irlOnly") === "1"; } catch(e){}
 
+  const ORDER_KEY = "mushbox_wallOrder";
+  let savedOrder = [];
+  try {
+    const raw = JSON.parse(localStorage.getItem(ORDER_KEY) || "[]");
+    if (Array.isArray(raw)) savedOrder = raw.filter(l => typeof l === "string" && l);
+  } catch(e){}
+  let arrangeMode = false;
+  let pickedLogin = null;
+  let dragLogin = null;
+  let lastCols = 2;
+
   // A stream counts as "IRL" if its game/category name contains "IRL"
   // (Twitch's IRL category, and Kick's equivalent, both come through the
   // worker's `game` field literally named that way — same text the map
@@ -615,9 +670,47 @@
   }
 
   function applyFilter(){
-    order = irlOnly
+    const filtered = irlOnly
       ? fullOrder.filter(l => isIRL(liveByLogin.get(l)))
       : fullOrder.slice();
+    order = applyPinnedOrder(filtered);
+  }
+
+  // Saved logins that are live (and pass the IRL filter) keep the
+  // owner's order and make the Top-N cut first. Anyone live who is
+  // not in the saved list follows, still sorted by viewers. Offline
+  // names stay in savedOrder so they return to the same slot later.
+  function applyPinnedOrder(logins){
+    if (!savedOrder.length) return logins.slice();
+    const live = new Set(logins);
+    const pinned = [];
+    savedOrder.forEach(login => {
+      if (live.has(login) && pinned.indexOf(login) === -1) pinned.push(login);
+    });
+    const pinnedSet = new Set(pinned);
+    return pinned.concat(logins.filter(login => !pinnedSet.has(login)));
+  }
+
+  function persistSavedOrder(){
+    try { localStorage.setItem(ORDER_KEY, JSON.stringify(savedOrder)); } catch(e){}
+    updateResetOrderBtn();
+  }
+
+  function updateResetOrderBtn(){
+    const btn = $("#resetOrderBtn");
+    if (btn) btn.disabled = !savedOrder.length;
+  }
+
+  // After the owner rearranges the tiles currently on the wall, those
+  // logins become the front of the saved list. Previously saved names
+  // that are offline or off-wall keep their relative order behind them.
+  function commitVisibleOrder(newVisible){
+    const visibleSet = new Set(newVisible);
+    const restSaved = savedOrder.filter(login => !visibleSet.has(login));
+    savedOrder = newVisible.concat(restSaved);
+    persistSavedOrder();
+    const restLive = order.filter(login => !visibleSet.has(login));
+    order = newVisible.concat(restLive);
   }
 
   const $ = (sel) => document.querySelector(sel);
@@ -788,6 +881,7 @@
     const heroActive = !!best;
     if (!best) best = computeBestGrid(rect.width, rect.height, count, 0, tv);
     if (!best) return;
+    lastCols = best.cols || 1;
 
     const heroLogin = heroActive ? visibleLogins[0] : null;
     gridEl.style.gridAutoFlow = heroActive ? "dense" : "row";
@@ -963,6 +1057,7 @@
     const wrap = document.createElement("div");
     wrap.className = "tile";
     wrap.dataset.login = entry.login;
+    wrap.tabIndex = arrangeMode ? 0 : -1;
 
     // The bezel (`.tile` itself) is just plastic-colored chrome; all the
     // actual screen content sits in this nested `.screen` — same trick a
@@ -1020,8 +1115,15 @@
     }
     screen.appendChild(frameWrap);
 
+    const shield = document.createElement("div");
+    shield.className = "arrange-shield";
+    shield.setAttribute("aria-hidden", "true");
+    screen.appendChild(shield);
+
     const bar = document.createElement("div");
     bar.className = "bar";
+    bar.draggable = true;
+    bar.title = "Drag to reorder";
 
     const av = document.createElement("img");
     av.className = "avatar";
@@ -1103,6 +1205,70 @@
     return String(s).replace(/[^a-zA-Z0-9_-]/g, m => "\\" + m);
   }
 
+  // Reordering must not rebuild tiles or touch iframe src. CSS `order`
+  // is the visual source of truth (the same trick render() already uses
+  // so a 60s poll never reloads a player). When the browser supports
+  // moveBefore(), also sync DOM order so Tab/D-pad focus follows the
+  // wall; moveBefore preserves iframe state, unlike insertBefore.
+  function syncTileDomOrder(visible){
+    if (typeof gridEl.moveBefore !== "function") return;
+    let ref = gridEl.firstElementChild;
+    visible.forEach(login => {
+      const tile = gridEl.querySelector('.tile[data-login="' + cssEscape(login) + '"]');
+      if (!tile) return;
+      if (tile !== ref){
+        try { gridEl.moveBefore(tile, ref); } catch(e){ return; }
+      }
+      ref = tile.nextElementSibling;
+    });
+  }
+
+  function reorderVisible(fromLogin, toLogin){
+    if (!fromLogin || !toLogin || fromLogin === toLogin) return;
+    const visible = order.slice(0, visibleCount);
+    const from = visible.indexOf(fromLogin);
+    const to = visible.indexOf(toLogin);
+    if (from < 0 || to < 0) return;
+    visible.splice(from, 1);
+    visible.splice(to, 0, fromLogin);
+    commitVisibleOrder(visible);
+    render();
+  }
+
+  function movePickedBy(delta){
+    if (!pickedLogin) return;
+    const visible = order.slice(0, visibleCount);
+    const from = visible.indexOf(pickedLogin);
+    if (from < 0) return;
+    const to = from + delta;
+    if (to < 0 || to >= visible.length) return;
+    const swap = visible[to];
+    visible[to] = pickedLogin;
+    visible[from] = swap;
+    commitVisibleOrder(visible);
+    render();
+    const tile = gridEl.querySelector('.tile[data-login="' + cssEscape(pickedLogin) + '"]');
+    if (tile) tile.focus();
+  }
+
+  function setArrangeMode(on){
+    arrangeMode = !!on;
+    if (!arrangeMode) pickedLogin = null;
+    document.documentElement.classList.toggle("arrange-mode", arrangeMode);
+    const btn = $("#arrangeBtn");
+    if (btn){
+      btn.textContent = arrangeMode ? "Done" : "Arrange";
+      btn.setAttribute("aria-pressed", arrangeMode ? "true" : "false");
+    }
+    render();
+    if (arrangeMode){
+      const first = gridEl.querySelector(".tile");
+      if (first) first.focus();
+    } else if (btn){
+      btn.focus();
+    }
+  }
+
   function render(){
     const visible = order.slice(0, visibleCount);
     const visibleSet = new Set(visible);
@@ -1154,7 +1320,12 @@
         }
       }
       tile.style.order = idx;
+      tile.tabIndex = arrangeMode ? 0 : -1;
+      tile.draggable = arrangeMode;
+      tile.classList.toggle("picked-up", arrangeMode && pickedLogin === login);
+      tile.setAttribute("aria-grabbed", arrangeMode && pickedLogin === login ? "true" : "false");
     });
+    syncTileDomOrder(visible);
 
     emptyEl.classList.toggle("show", order.length === 0);
     gridEl.style.display = order.length === 0 ? "none" : "grid";
@@ -1263,6 +1434,114 @@
     render();
   });
   $("#refreshBtn").addEventListener("click", () => { refreshLive(); });
+
+  const arrangeBtn = $("#arrangeBtn");
+  const resetOrderBtn = $("#resetOrderBtn");
+  arrangeBtn.setAttribute("aria-pressed", "false");
+  updateResetOrderBtn();
+  arrangeBtn.addEventListener("click", () => { setArrangeMode(!arrangeMode); });
+  resetOrderBtn.addEventListener("click", () => {
+    savedOrder = [];
+    persistSavedOrder();
+    applyFilter();
+    rebuildGridSizeOptions();
+    render();
+  });
+
+  function tileFromEvent(e){
+    return e.target && e.target.closest ? e.target.closest(".tile") : null;
+  }
+  gridEl.addEventListener("dragstart", (e) => {
+    if (e.target.closest && e.target.closest(".icon-btn")){
+      e.preventDefault();
+      return;
+    }
+    const tile = tileFromEvent(e);
+    if (!tile) return;
+    dragLogin = tile.dataset.login;
+    tile.classList.add("dragging");
+    try {
+      e.dataTransfer.setData("text/plain", dragLogin);
+      e.dataTransfer.effectAllowed = "move";
+    } catch(err){}
+  });
+  gridEl.addEventListener("dragend", () => {
+    dragLogin = null;
+    gridEl.querySelectorAll(".tile").forEach(t => {
+      t.classList.remove("dragging");
+      t.classList.remove("drag-over");
+    });
+  });
+  gridEl.addEventListener("dragover", (e) => {
+    const tile = tileFromEvent(e);
+    if (!tile || !dragLogin) return;
+    e.preventDefault();
+    try { e.dataTransfer.dropEffect = "move"; } catch(err){}
+    gridEl.querySelectorAll(".tile.drag-over").forEach(t => {
+      if (t !== tile) t.classList.remove("drag-over");
+    });
+    tile.classList.add("drag-over");
+  });
+  gridEl.addEventListener("dragleave", (e) => {
+    const tile = tileFromEvent(e);
+    if (tile && !tile.contains(e.relatedTarget)) tile.classList.remove("drag-over");
+  });
+  gridEl.addEventListener("drop", (e) => {
+    const tile = tileFromEvent(e);
+    e.preventDefault();
+    const from = dragLogin || (e.dataTransfer && e.dataTransfer.getData("text/plain"));
+    if (tile && from) reorderVisible(from, tile.dataset.login);
+    dragLogin = null;
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (!arrangeMode) return;
+    const key = e.key;
+    const tile = document.activeElement && document.activeElement.classList &&
+      document.activeElement.classList.contains("tile")
+      ? document.activeElement
+      : (pickedLogin ? gridEl.querySelector('.tile[data-login="' + cssEscape(pickedLogin) + '"]') : null);
+
+    if (key === "Escape"){
+      if (pickedLogin){
+        pickedLogin = null;
+        render();
+        if (tile) tile.focus();
+        e.preventDefault();
+      }
+      return;
+    }
+
+    if (!tile) return;
+    const login = tile.dataset.login;
+    const isOk = key === "Enter" || key === " " || key === "Select";
+    if (isOk){
+      e.preventDefault();
+      if (!pickedLogin){
+        pickedLogin = login;
+        render();
+        const again = gridEl.querySelector('.tile[data-login="' + cssEscape(login) + '"]');
+        if (again) again.focus();
+      } else {
+        pickedLogin = null;
+        render();
+        const again = gridEl.querySelector('.tile[data-login="' + cssEscape(login) + '"]');
+        if (again) again.focus();
+      }
+      return;
+    }
+
+    if (!pickedLogin) return;
+    const cols = Math.max(1, lastCols || 1);
+    let delta = 0;
+    if (key === "ArrowLeft") delta = -1;
+    else if (key === "ArrowRight") delta = 1;
+    else if (key === "ArrowUp") delta = -cols;
+    else if (key === "ArrowDown") delta = cols;
+    if (!delta) return;
+    e.preventDefault();
+    movePickedBy(delta);
+  });
 
   refreshAvatars();
   refreshLive();
