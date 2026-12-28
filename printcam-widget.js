@@ -2,7 +2,11 @@
    Usage:  <div id="mushbox-printcam"></div>
            <script src="/printcam-widget.js" defer></script>
    Add data-hide-when-idle to the div to hide it entirely unless a print is running
-   (used on index.html). Wrap it in an element with data-printcam-wrap to hide a label too. Without it, it shows an idle/offline card (printcam.html). */
+   (used on index.html). Wrap it in an element with data-printcam-wrap to hide a label too. Without it, it shows an idle/offline card (printcam.html).
+
+   Privacy: the right-side chamber window is blurred in the browser only. Anyone who
+   opens printcam.themushbox.com/frame.jpg still sees the unblurred room. Tune the
+   mask with ROOM_MASK below, and open ?maskdebug=1 to outline it. */
 (function () {
   'use strict';
   var API = 'https://printcam.themushbox.com';
@@ -10,6 +14,60 @@
   var root = document.getElementById('mushbox-printcam');
   if (!root) return;
   var hideIdle = root.hasAttribute('data-hide-when-idle');
+
+  /* Right-side window mask. Coordinates are fractions of the 16:9 camera frame
+     (0,0 = top-left, 1,1 = bottom-right). Each polygon is the region that gets
+     blurred: the printer's right window, where Bill's room is visible.
+
+     Geometry this is based on (fixed P2S chamber cam, upper front-left):
+     - Window: roughly the right 20–25% of the frame, top to bottom-right.
+     - Build plate: center-left / lower-center. Front-right corner reaches the
+       right strip near the bottom, about 70–80% across and 80–90% down.
+     - As layers increase the bed drops, so the plate and print move down and
+       slightly back, and the print grows upward from the plate.
+
+     startPoly is the first-layer shape (bed high). endPoly is the last-layer
+     shape (bed low). The widget lerps between them from layer/totalLayers.
+     If totalLayers is missing it estimates bed drop at layerMm per layer over
+     bedTravelMm of Z. idlePoly is the conservative fallback when idle/unknown.
+
+     Keep every inner/lower vertex to the RIGHT of the plate and print. If the
+     outline covers the print, raise innerX or the notch Y values. */
+  var ROOM_MASK = {
+    blurPx: 24,
+    layerMm: 0.2,
+    bedTravelMm: 256,
+    debug: /(?:^|[?&])maskdebug=1(?:&|$)/.test(location.search),
+    idlePoly: [
+      [0.752, 0.000],
+      [1.000, 0.000],
+      [1.000, 1.000],
+      [0.910, 1.000],
+      [0.858, 0.948],
+      [0.818, 0.868],
+      [0.752, 0.730]
+    ],
+    /* First layers: bed high, plate corner ~75% across / ~82% down. */
+    startPoly: [
+      [0.752, 0.000],
+      [1.000, 0.000],
+      [1.000, 1.000],
+      [0.898, 1.000],
+      [0.846, 0.908],
+      [0.808, 0.838],
+      [0.752, 0.700]
+    ],
+    /* Last layers: bed low, plate corner ~78% across / ~90% down. */
+    endPoly: [
+      [0.758, 0.000],
+      [1.000, 0.000],
+      [1.000, 1.000],
+      [0.924, 1.000],
+      [0.872, 0.962],
+      [0.828, 0.908],
+      [0.758, 0.760]
+    ]
+  };
 
   var css = '' +
     '.mpc{--mpc-bg:#060D24;--mpc-card:#0E1B42;--mpc-line:#1B2C5E;--mpc-text:#D7E3FF;--mpc-dim:#8FA3CC;' +
@@ -25,10 +83,18 @@
     '.mpc[data-s=live] .mpc-badge i{animation:mpcPulse 1.4s ease-in-out infinite}' +
     '.mpc[data-s=paused] .mpc-badge{background:rgba(245,165,36,.15);color:#f5a524}' +
     '@keyframes mpcPulse{50%{opacity:.25}}' +
-    '.mpc-view{position:relative;aspect-ratio:16/9;background:var(--mpc-bg);display:flex;align-items:center;justify-content:center}' +
+    '.mpc-view{position:relative;aspect-ratio:16/9;background:var(--mpc-bg);display:flex;align-items:center;justify-content:center;overflow:hidden}' +
     '.mpc-view img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}' +
     '.mpc-view img.on{display:block}' +
-    '.mpc-msg{text-align:center;padding:24px;color:var(--mpc-dim);max-width:34ch;line-height:1.45}' +
+    /* Blurred clone sits under a clip-path so the plate/print stay sharp.
+       clip-path + CSS filter is more reliable on mobile Safari than backdrop-filter. */
+    '.mpc-room{position:absolute;inset:0;display:none;pointer-events:none;z-index:2;overflow:hidden}' +
+    '.mpc-room.on{display:block}' +
+    '.mpc-room img{display:block;filter:blur(' + ROOM_MASK.blurPx + 'px);-webkit-filter:blur(' + ROOM_MASK.blurPx + 'px);' +
+    'transform:scale(1.08);transform-origin:center center}' +
+    '.mpc-mask-debug{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;display:none}' +
+    '.mpc-mask-debug.on{display:block}' +
+    '.mpc-msg{position:relative;z-index:4;text-align:center;padding:24px;color:var(--mpc-dim);max-width:34ch;line-height:1.45}' +
     '.mpc-msg b{display:block;color:var(--mpc-text);font-size:1.1rem;margin-bottom:6px}' +
     '.mpc-shroom{font-size:2.4rem;display:block;margin-bottom:8px}' +
     '.mpc-info{padding:14px 18px 18px}' +
@@ -50,13 +116,21 @@
       '<div class="mpc-head"><h2 class="mpc-title">Live from the Mushbox print bed</h2>' +
       '<span class="mpc-badge"><i></i><span class="mpc-badge-t">Idle</span></span></div>' +
       '<div class="mpc-view"><img alt="Live view of the 3D printer making Mushbox parts">' +
+        '<div class="mpc-room" aria-hidden="true"><img alt=""></div>' +
+        '<svg class="mpc-mask-debug" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">' +
+          '<polygon fill="rgba(255,59,78,.16)" stroke="#ff3b4e" stroke-width="0.006"></polygon>' +
+        '</svg>' +
         '<div class="mpc-msg"></div></div>' +
       '<div class="mpc-info"><p class="mpc-job"></p><div class="mpc-bar"><span></span></div>' +
         '<div class="mpc-stats"></div></div>' +
     '</section>';
 
   var box = root.querySelector('.mpc'),
-      img = root.querySelector('img'),
+      img = root.querySelector('.mpc-view > img'),
+      room = root.querySelector('.mpc-room'),
+      blurImg = room.querySelector('img'),
+      debugSvg = root.querySelector('.mpc-mask-debug'),
+      debugPoly = debugSvg.querySelector('polygon'),
       msg = root.querySelector('.mpc-msg'),
       badge = root.querySelector('.mpc-badge-t'),
       job = root.querySelector('.mpc-job'),
@@ -73,10 +147,70 @@
     return h ? h + 'h ' + r + 'm' : r + 'm';
   }
   function cleanJob(j) { return j ? j.replace(/\.(gcode\.)?3mf$/i, '').replace(/[_-]+/g, ' ') : 'Mushbox parts'; }
+  function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
+
+  function lerpPoly(a, b, t) {
+    var n = Math.min(a.length, b.length), out = [], i;
+    for (i = 0; i < n; i++) {
+      out.push([
+        a[i][0] + (b[i][0] - a[i][0]) * t,
+        a[i][1] + (b[i][1] - a[i][1]) * t
+      ]);
+    }
+    return out;
+  }
+
+  /* 0 at the first layer (bed high), 1 at the last layer (bed low). */
+  function bedProgress(s) {
+    if (!s) return 0;
+    var layer = +s.layer || 0;
+    var total = +s.totalLayers || 0;
+    if (total > 0) return clamp(layer / total, 0, 1);
+    return clamp((layer * ROOM_MASK.layerMm) / ROOM_MASK.bedTravelMm, 0, 1);
+  }
+
+  function maskPoly(mode, s) {
+    if (mode === 'live' || mode === 'paused') {
+      return lerpPoly(ROOM_MASK.startPoly, ROOM_MASK.endPoly, bedProgress(s));
+    }
+    return ROOM_MASK.idlePoly;
+  }
+
+  function clipValue(poly) {
+    return 'polygon(' + poly.map(function (p) {
+      return (p[0] * 100).toFixed(2) + '% ' + (p[1] * 100).toFixed(2) + '%';
+    }).join(', ') + ')';
+  }
+
+  function applyMask(mode, s) {
+    var poly = maskPoly(mode, s);
+    var clip = clipValue(poly);
+    room.style.clipPath = clip;
+    room.style.webkitClipPath = clip;
+    debugPoly.setAttribute('points', poly.map(function (p) { return p[0] + ',' + p[1]; }).join(' '));
+    if (ROOM_MASK.debug && (mode === 'live' || mode === 'paused')) debugSvg.classList.add('on');
+    else debugSvg.classList.remove('on');
+  }
+
+  function showFrame(src) {
+    img.src = src;
+    blurImg.src = src;
+    img.classList.add('on');
+    room.classList.add('on');
+    if (ROOM_MASK.debug) debugSvg.classList.add('on');
+  }
+
+  function hideFrame() {
+    img.classList.remove('on');
+    room.classList.remove('on');
+    debugSvg.classList.remove('on');
+    blurImg.removeAttribute('src');
+  }
 
   function setMode(mode, s) {
     box.setAttribute('data-s', mode);
     setHidden(hideIdle && (mode === 'idle' || mode === 'offline'));
+    applyMask(mode, s);
     if (mode === 'live' || mode === 'paused') {
       badge.textContent = mode === 'paused' ? 'Paused' : (s.state === 'PREPARE' ? 'Warming up' : 'Live');
       job.textContent = cleanJob(s.job);
@@ -94,7 +228,7 @@
       startFrames();
     } else {
       stopFrames();
-      img.classList.remove('on');
+      hideFrame();
       if (mode === 'offline') {
         badge.textContent = 'Offline';
         msg.innerHTML = '<span class="mpc-shroom">🍄</span><b>Print cam is offline</b>Check back soon.';
@@ -110,7 +244,7 @@
     if (loading || document.hidden) return;
     loading = true;
     var next = new Image();
-    next.onload = function () { img.src = next.src; img.classList.add('on'); msg.innerHTML = ''; loading = false; };
+    next.onload = function () { showFrame(next.src); msg.innerHTML = ''; loading = false; };
     next.onerror = function () { loading = false; };
     next.src = API + '/frame.jpg?t=' + Date.now();
   }
@@ -130,6 +264,7 @@
   }
 
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { poll(); } });
+  applyMask('idle', {});
   setMode('idle', {});
   setHidden(hideIdle);
   poll();
