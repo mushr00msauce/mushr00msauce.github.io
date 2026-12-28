@@ -80,7 +80,7 @@ window.MUSHBOX_FAMILY = {
     { name:"Miekii", stage:"active", home:[40.7736, -73.9566, "New York, NY"] },
     { name:"MikeFromNY", stage:"phone", home:[40.7891, -73.1350, "Long Island, NY"] },
     { name:"MissyAlcazarMusic", stage:"active", home:"California" },
-    { name:"Mocomade", stage:"active", home:"Pennsylvania", away:[34.7009, -83.7295, "Helen, GA"] },
+    { name:"Mocomade", stage:"active", home:"Pennsylvania" },
     { name:"Morjanga", stage:"active", home:"Arizona" },
     { name:"MorwenXo", login:"morwen_xo", stage:"active", home:"Tampa, Florida" },
     { name:"MrTelesir", stage:"active", home:"Wisconsin" },
