@@ -4,7 +4,7 @@
    Add data-hide-when-idle to the div to hide it entirely unless a print is running
    (used on index.html). Wrap it in an element with data-printcam-wrap to hide a label too. Without it, it shows an idle/offline card (printcam.html).
 
-   Privacy: the right-side chamber window is blurred in the browser only. Anyone who
+   Privacy: the right-side chamber window is covered in the browser only. Anyone who
    opens printcam.themushbox.com/frame.jpg still sees the unblurred room. Tune the
    mask with ROOM_MASK below, and open ?maskdebug=1 to outline it. */
 (function () {
@@ -17,7 +17,8 @@
 
   /* Right-side window mask. Coordinates are fractions of the 16:9 camera frame
      (0,0 = top-left, 1,1 = bottom-right). Each polygon is the region that gets
-     blurred: the printer's right window, where Bill's room is visible.
+     covered: the printer's right window, where Bill's room is visible. That
+     region now holds a live info panel over a blur of the same frame.
 
      Geometry this is based on (fixed P2S chamber cam, upper front-left):
      - Window: roughly the right 20–25% of the frame, top to bottom-right.
@@ -86,12 +87,31 @@
     '.mpc-view{position:relative;aspect-ratio:16/9;background:var(--mpc-bg);display:flex;align-items:center;justify-content:center;overflow:hidden}' +
     '.mpc-view img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}' +
     '.mpc-view img.on{display:block}' +
-    /* Blurred clone sits under a clip-path so the plate/print stay sharp.
+    /* Blurred clone + info card share the moving clip-path so the plate/print stay sharp.
        clip-path + CSS filter is more reliable on mobile Safari than backdrop-filter. */
     '.mpc-room{position:absolute;inset:0;display:none;pointer-events:none;z-index:2;overflow:hidden}' +
     '.mpc-room.on{display:block}' +
-    '.mpc-room img{display:block;filter:blur(' + ROOM_MASK.blurPx + 'px);-webkit-filter:blur(' + ROOM_MASK.blurPx + 'px);' +
+    '.mpc-room img{display:none;filter:blur(' + ROOM_MASK.blurPx + 'px);-webkit-filter:blur(' + ROOM_MASK.blurPx + 'px);' +
     'transform:scale(1.08);transform-origin:center center}' +
+    '.mpc-room img[src]{display:block}' +
+    '.mpc-panel{position:absolute;top:0;right:0;bottom:0;left:75%;box-sizing:border-box;' +
+    'display:flex;flex-direction:column;justify-content:flex-start;gap:.35em;' +
+    'padding:.7em .65em .8em;background:rgba(6,13,36,.93);color:var(--mpc-text);' +
+    'border-left:1px solid rgba(27,44,94,.9);overflow:hidden}' +
+    '.mpc-p-state{align-self:flex-start;font-size:.72em;font-weight:700;letter-spacing:.08em;' +
+    'text-transform:uppercase;padding:.2em .55em;border-radius:999px;background:rgba(229,72,77,.18);color:var(--mpc-live)}' +
+    '.mpc[data-s=paused] .mpc-p-state{background:rgba(245,165,36,.18);color:#f5a524}' +
+    '.mpc-p-job{font-weight:700;line-height:1.2;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}' +
+    '.mpc-p-pct{font-weight:700;font-variant-numeric:tabular-nums;color:var(--mpc-amber);line-height:1}' +
+    '.mpc-p-pct span{font-size:1.35em}' +
+    '.mpc-p-bar{height:.45em;min-height:4px;border-radius:999px;background:var(--mpc-line);overflow:hidden}' +
+    '.mpc-p-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#1E6FFF,#4DB8FF)}' +
+    '.mpc-p-row{color:var(--mpc-dim);line-height:1.25}' +
+    '.mpc-p-row strong{color:var(--mpc-text);font-variant-numeric:tabular-nums;font-weight:700}' +
+    '.mpc-panel[data-size=sm] .mpc-p-job,.mpc-panel[data-size=xs] .mpc-p-job{display:none}' +
+    '.mpc-panel[data-size=sm] .mpc-p-temps,.mpc-panel[data-size=xs] .mpc-p-temps{display:none}' +
+    '.mpc-panel[data-size=xs] .mpc-p-left{display:none}' +
+    '.mpc-panel[data-size=xs]{padding:.45em .4em;gap:.28em}' +
     '.mpc-mask-debug{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;display:none}' +
     '.mpc-mask-debug.on{display:block}' +
     '.mpc-msg{position:relative;z-index:4;text-align:center;padding:24px;color:var(--mpc-dim);max-width:34ch;line-height:1.45}' +
@@ -116,7 +136,16 @@
       '<div class="mpc-head"><h2 class="mpc-title">Live from the Mushbox print bed</h2>' +
       '<span class="mpc-badge"><i></i><span class="mpc-badge-t">Idle</span></span></div>' +
       '<div class="mpc-view"><img alt="Live view of the 3D printer making Mushbox parts">' +
-        '<div class="mpc-room" aria-hidden="true"><img alt=""></div>' +
+        '<div class="mpc-room"><img alt="">' +
+          '<div class="mpc-panel">' +
+            '<div class="mpc-p-state"></div>' +
+            '<div class="mpc-p-job"></div>' +
+            '<div class="mpc-p-pct"><span></span>%</div>' +
+            '<div class="mpc-p-bar"><i></i></div>' +
+            '<div class="mpc-p-row mpc-p-layer"></div>' +
+            '<div class="mpc-p-row mpc-p-left"></div>' +
+            '<div class="mpc-p-row mpc-p-temps"></div>' +
+          '</div></div>' +
         '<svg class="mpc-mask-debug" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">' +
           '<polygon fill="rgba(255,59,78,.16)" stroke="#ff3b4e" stroke-width="0.006"></polygon>' +
         '</svg>' +
@@ -126,9 +155,18 @@
     '</section>';
 
   var box = root.querySelector('.mpc'),
+      view = root.querySelector('.mpc-view'),
       img = root.querySelector('.mpc-view > img'),
       room = root.querySelector('.mpc-room'),
       blurImg = room.querySelector('img'),
+      panel = root.querySelector('.mpc-panel'),
+      pState = root.querySelector('.mpc-p-state'),
+      pJob = root.querySelector('.mpc-p-job'),
+      pPct = root.querySelector('.mpc-p-pct span'),
+      pBar = root.querySelector('.mpc-p-bar i'),
+      pLayer = root.querySelector('.mpc-p-layer'),
+      pLeft = root.querySelector('.mpc-p-left'),
+      pTemps = root.querySelector('.mpc-p-temps'),
       debugSvg = root.querySelector('.mpc-mask-debug'),
       debugPoly = debugSvg.querySelector('polygon'),
       msg = root.querySelector('.mpc-msg'),
@@ -137,7 +175,7 @@
       bar = root.querySelector('.mpc-bar span'),
       stats = root.querySelector('.mpc-stats');
 
-  var current = null, frameTimer = null, loading = false;
+  var current = null, frameTimer = null, loading = false, currentPoly = ROOM_MASK.idlePoly;
   var wrap = root.closest('[data-printcam-wrap]') || root;
   function setHidden(h) { wrap.hidden = h; }
 
@@ -182,14 +220,48 @@
     }).join(', ') + ')';
   }
 
+  function minX(poly) {
+    var x = 1, i;
+    for (i = 0; i < poly.length; i++) if (poly[i][0] < x) x = poly[i][0];
+    return x;
+  }
+
+  /* Scale type to the covered strip, and drop lower-priority lines when it is narrow. */
+  function layoutPanel() {
+    var rect = view.getBoundingClientRect();
+    var width = Math.max(0, rect.width * (1 - minX(currentPoly)));
+    var size = width < 78 ? 'xs' : width < 112 ? 'sm' : width < 156 ? 'md' : 'lg';
+    panel.setAttribute('data-size', size);
+    panel.style.left = (minX(currentPoly) * 100).toFixed(2) + '%';
+    panel.style.fontSize = Math.max(10, Math.min(15, width * 0.11)).toFixed(1) + 'px';
+  }
+
+  function fillPanel(mode, s) {
+    var pct = s.percent || 0;
+    var state = s.state || (mode === 'paused' ? 'PAUSE' : 'RUNNING');
+    pState.textContent = state;
+    pJob.textContent = cleanJob(s.job);
+    pPct.textContent = pct;
+    pBar.style.width = pct + '%';
+    pLayer.innerHTML = s.totalLayers
+      ? 'Layer <strong>' + (s.layer || 0) + ' / ' + s.totalLayers + '</strong>'
+      : 'Layer <strong>' + (s.layer || 0) + '</strong>';
+    pLeft.innerHTML = '<strong>' + fmtMin(s.remainingMin) + '</strong> left';
+    var temps = [];
+    if (s.nozzleC != null) temps.push('Nozzle <strong>' + s.nozzleC + '°C</strong>');
+    if (s.bedC != null) temps.push('Bed <strong>' + s.bedC + '°C</strong>');
+    pTemps.innerHTML = temps.join('<br>');
+  }
+
   function applyMask(mode, s) {
-    var poly = maskPoly(mode, s);
-    var clip = clipValue(poly);
+    currentPoly = maskPoly(mode, s);
+    var clip = clipValue(currentPoly);
     room.style.clipPath = clip;
     room.style.webkitClipPath = clip;
-    debugPoly.setAttribute('points', poly.map(function (p) { return p[0] + ',' + p[1]; }).join(' '));
+    debugPoly.setAttribute('points', currentPoly.map(function (p) { return p[0] + ',' + p[1]; }).join(' '));
     if (ROOM_MASK.debug && (mode === 'live' || mode === 'paused')) debugSvg.classList.add('on');
     else debugSvg.classList.remove('on');
+    layoutPanel();
   }
 
   function showFrame(src) {
@@ -198,6 +270,7 @@
     img.classList.add('on');
     room.classList.add('on');
     if (ROOM_MASK.debug) debugSvg.classList.add('on');
+    layoutPanel();
   }
 
   function hideFrame() {
@@ -222,6 +295,8 @@
       if (s.nozzleC != null) parts.push('<span>Nozzle <strong>' + s.nozzleC + '°C</strong></span>');
       if (s.bedC != null) parts.push('<span>Bed <strong>' + s.bedC + '°C</strong></span>');
       stats.innerHTML = parts.join('');
+      fillPanel(mode, s);
+      room.classList.add('on');
       if (!img.classList.contains('on')) {
         msg.innerHTML = '<span class="mpc-shroom">🍄</span><b>Connecting to the camera…</b>';
       }
@@ -262,6 +337,9 @@
       })
       .catch(function () { setMode('offline', current || {}); });
   }
+
+  if (window.ResizeObserver) new ResizeObserver(layoutPanel).observe(view);
+  else window.addEventListener('resize', layoutPanel);
 
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { poll(); } });
   applyMask('idle', {});
