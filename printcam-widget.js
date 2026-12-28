@@ -4,9 +4,9 @@
    Add data-hide-when-idle to the div to hide it entirely unless a print is running
    (used on index.html). Wrap it in an element with data-printcam-wrap to hide a label too. Without it, it shows an idle/offline card (printcam.html).
 
-   Privacy: the right-side chamber window is covered in the browser only. Anyone who
-   opens printcam.themushbox.com/frame.jpg still sees the unblurred room. Tune the
-   mask with ROOM_MASK below, and open ?maskdebug=1 to outline it. */
+   The relay blurs this same window server-side. The widget keeps a client blur
+   as a second layer and draws the live info panel in that strip. Tune ROOM_MASK
+   to match the relay polygons, and open ?maskdebug=1 to outline it. */
 (function () {
   'use strict';
   var API = 'https://printcam.themushbox.com';
@@ -27,46 +27,37 @@
      - As layers increase the bed drops, so the plate and print move down and
        slightly back, and the print grows upward from the plate.
 
-     startPoly is the first-layer shape (bed high). endPoly is the last-layer
-     shape (bed low). The widget lerps between them from layer/totalLayers.
-     If totalLayers is missing it estimates bed drop at layerMm per layer over
-     bedTravelMm of Z. idlePoly is the conservative fallback when idle/unknown.
-
-     Keep every inner/lower vertex to the RIGHT of the plate and print. If the
-     outline covers the print, raise innerX or the notch Y values. */
+     startPoly / endPoly match the relay blur on mcstreamy (1280x720, 16:9).
+     The widget lerps between them from layer/totalLayers. If totalLayers is
+     missing it estimates bed drop at layerMm per layer over bedTravelMm of Z.
+     idlePoly is the layer-0 shape. Keep these values in sync with the relay. */
   var ROOM_MASK = {
     blurPx: 24,
     layerMm: 0.2,
     bedTravelMm: 256,
     debug: /(?:^|[?&])maskdebug=1(?:&|$)/.test(location.search),
     idlePoly: [
-      [0.752, 0.000],
-      [1.000, 0.000],
-      [1.000, 1.000],
-      [0.910, 1.000],
-      [0.858, 0.948],
-      [0.818, 0.868],
-      [0.752, 0.730]
+      [0.78, 0],
+      [1, 0],
+      [1, 1],
+      [0.81, 1],
+      [0.785, 0.72]
     ],
-    /* First layers: bed high, plate corner ~75% across / ~82% down. */
+    /* Layer 0: bed high. Same polygon the relay uses at the first layer. */
     startPoly: [
-      [0.752, 0.000],
-      [1.000, 0.000],
-      [1.000, 1.000],
-      [0.898, 1.000],
-      [0.846, 0.908],
-      [0.808, 0.838],
-      [0.752, 0.700]
+      [0.78, 0],
+      [1, 0],
+      [1, 1],
+      [0.81, 1],
+      [0.785, 0.72]
     ],
-    /* Last layers: bed low, plate corner ~78% across / ~90% down. */
+    /* Last layer: bed low. Same polygon the relay uses at the end of a print. */
     endPoly: [
-      [0.758, 0.000],
-      [1.000, 0.000],
-      [1.000, 1.000],
-      [0.924, 1.000],
-      [0.872, 0.962],
-      [0.828, 0.908],
-      [0.758, 0.760]
+      [0.78, 0],
+      [1, 0],
+      [1, 1],
+      [0.81, 1],
+      [0.785, 0.97]
     ]
   };
 
@@ -94,24 +85,28 @@
     '.mpc-room img{display:none;filter:blur(' + ROOM_MASK.blurPx + 'px);-webkit-filter:blur(' + ROOM_MASK.blurPx + 'px);' +
     'transform:scale(1.08);transform-origin:center center}' +
     '.mpc-room img[src]{display:block}' +
-    '.mpc-panel{position:absolute;top:0;right:0;bottom:0;left:75%;box-sizing:border-box;' +
-    'display:flex;flex-direction:column;justify-content:flex-start;gap:.35em;' +
-    'padding:.7em .65em .8em;background:rgba(6,13,36,.93);color:var(--mpc-text);' +
+    '.mpc-panel{position:absolute;top:0;right:0;bottom:0;left:78%;box-sizing:border-box;' +
+    'display:flex;flex-direction:column;justify-content:flex-start;gap:.28em;' +
+    'padding:.55em .5em .6em;background:rgba(6,13,36,.93);color:var(--mpc-text);' +
     'border-left:1px solid rgba(27,44,94,.9);overflow:hidden}' +
-    '.mpc-p-state{align-self:flex-start;font-size:.72em;font-weight:700;letter-spacing:.08em;' +
-    'text-transform:uppercase;padding:.2em .55em;border-radius:999px;background:rgba(229,72,77,.18);color:var(--mpc-live)}' +
+    '.mpc-p-state{align-self:flex-start;font-size:.68em;font-weight:700;letter-spacing:.06em;' +
+    'text-transform:uppercase;padding:.15em .45em;border-radius:999px;background:rgba(229,72,77,.18);color:var(--mpc-live)}' +
     '.mpc[data-s=paused] .mpc-p-state{background:rgba(245,165,36,.18);color:#f5a524}' +
-    '.mpc-p-job{font-weight:700;line-height:1.2;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}' +
+    '.mpc-p-job{font-weight:700;line-height:1.15;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}' +
     '.mpc-p-pct{font-weight:700;font-variant-numeric:tabular-nums;color:var(--mpc-amber);line-height:1}' +
-    '.mpc-p-pct span{font-size:1.35em}' +
-    '.mpc-p-bar{height:.45em;min-height:4px;border-radius:999px;background:var(--mpc-line);overflow:hidden}' +
+    '.mpc-p-pct span{font-size:1.28em}' +
+    '.mpc-p-bar{height:.4em;min-height:4px;border-radius:999px;background:var(--mpc-line);overflow:hidden}' +
     '.mpc-p-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#1E6FFF,#4DB8FF)}' +
-    '.mpc-p-row{color:var(--mpc-dim);line-height:1.25}' +
+    '.mpc-p-row{color:var(--mpc-dim);line-height:1.2}' +
     '.mpc-p-row strong{color:var(--mpc-text);font-variant-numeric:tabular-nums;font-weight:700}' +
+    '.mpc-p-full{display:inline}' +
+    '.mpc-p-short{display:none}' +
+    '.mpc-panel[data-size=sm] .mpc-p-full,.mpc-panel[data-size=xs] .mpc-p-full{display:none}' +
+    '.mpc-panel[data-size=sm] .mpc-p-short,.mpc-panel[data-size=xs] .mpc-p-short{display:inline}' +
     '.mpc-panel[data-size=sm] .mpc-p-job,.mpc-panel[data-size=xs] .mpc-p-job{display:none}' +
     '.mpc-panel[data-size=sm] .mpc-p-temps,.mpc-panel[data-size=xs] .mpc-p-temps{display:none}' +
     '.mpc-panel[data-size=xs] .mpc-p-left{display:none}' +
-    '.mpc-panel[data-size=xs]{padding:.45em .4em;gap:.28em}' +
+    '.mpc-panel[data-size=sm],.mpc-panel[data-size=xs]{padding:.4em .35em;gap:.22em}' +
     '.mpc-mask-debug{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;display:none}' +
     '.mpc-mask-debug.on{display:block}' +
     '.mpc-msg{position:relative;z-index:4;text-align:center;padding:24px;color:var(--mpc-dim);max-width:34ch;line-height:1.45}' +
@@ -142,9 +137,9 @@
             '<div class="mpc-p-job"></div>' +
             '<div class="mpc-p-pct"><span></span>%</div>' +
             '<div class="mpc-p-bar"><i></i></div>' +
-            '<div class="mpc-p-row mpc-p-layer"></div>' +
-            '<div class="mpc-p-row mpc-p-left"></div>' +
-            '<div class="mpc-p-row mpc-p-temps"></div>' +
+            '<div class="mpc-p-row mpc-p-layer"><span class="mpc-p-full"></span><span class="mpc-p-short"></span></div>' +
+            '<div class="mpc-p-row mpc-p-left"><span class="mpc-p-full"></span><span class="mpc-p-short"></span></div>' +
+            '<div class="mpc-p-row mpc-p-temps"><span class="mpc-p-full"></span><span class="mpc-p-short"></span></div>' +
           '</div></div>' +
         '<svg class="mpc-mask-debug" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">' +
           '<polygon fill="rgba(255,59,78,.16)" stroke="#ff3b4e" stroke-width="0.006"></polygon>' +
@@ -164,9 +159,12 @@
       pJob = root.querySelector('.mpc-p-job'),
       pPct = root.querySelector('.mpc-p-pct span'),
       pBar = root.querySelector('.mpc-p-bar i'),
-      pLayer = root.querySelector('.mpc-p-layer'),
-      pLeft = root.querySelector('.mpc-p-left'),
-      pTemps = root.querySelector('.mpc-p-temps'),
+      pLayerFull = root.querySelector('.mpc-p-layer .mpc-p-full'),
+      pLayerShort = root.querySelector('.mpc-p-layer .mpc-p-short'),
+      pLeftFull = root.querySelector('.mpc-p-left .mpc-p-full'),
+      pLeftShort = root.querySelector('.mpc-p-left .mpc-p-short'),
+      pTempsFull = root.querySelector('.mpc-p-temps .mpc-p-full'),
+      pTempsShort = root.querySelector('.mpc-p-temps .mpc-p-short'),
       debugSvg = root.querySelector('.mpc-mask-debug'),
       debugPoly = debugSvg.querySelector('polygon'),
       msg = root.querySelector('.mpc-msg'),
@@ -230,10 +228,10 @@
   function layoutPanel() {
     var rect = view.getBoundingClientRect();
     var width = Math.max(0, rect.width * (1 - minX(currentPoly)));
-    var size = width < 78 ? 'xs' : width < 112 ? 'sm' : width < 156 ? 'md' : 'lg';
+    var size = width < 72 ? 'xs' : width < 118 ? 'sm' : width < 168 ? 'md' : 'lg';
     panel.setAttribute('data-size', size);
     panel.style.left = (minX(currentPoly) * 100).toFixed(2) + '%';
-    panel.style.fontSize = Math.max(10, Math.min(15, width * 0.11)).toFixed(1) + 'px';
+    panel.style.fontSize = Math.max(10, Math.min(14, width * 0.105)).toFixed(1) + 'px';
   }
 
   function fillPanel(mode, s) {
@@ -243,14 +241,26 @@
     pJob.textContent = cleanJob(s.job);
     pPct.textContent = pct;
     pBar.style.width = pct + '%';
-    pLayer.innerHTML = s.totalLayers
-      ? 'Layer <strong>' + (s.layer || 0) + ' / ' + s.totalLayers + '</strong>'
-      : 'Layer <strong>' + (s.layer || 0) + '</strong>';
-    pLeft.innerHTML = '<strong>' + fmtMin(s.remainingMin) + '</strong> left';
-    var temps = [];
-    if (s.nozzleC != null) temps.push('Nozzle <strong>' + s.nozzleC + '°C</strong>');
-    if (s.bedC != null) temps.push('Bed <strong>' + s.bedC + '°C</strong>');
-    pTemps.innerHTML = temps.join('<br>');
+    var layer = s.layer || 0;
+    pLayerFull.innerHTML = s.totalLayers
+      ? 'Layer <strong>' + layer + '/' + s.totalLayers + '</strong>'
+      : 'Layer <strong>' + layer + '</strong>';
+    pLayerShort.innerHTML = s.totalLayers
+      ? '<strong>' + layer + '/' + s.totalLayers + '</strong>'
+      : '<strong>L' + layer + '</strong>';
+    pLeftFull.innerHTML = '<strong>' + fmtMin(s.remainingMin) + '</strong> left';
+    pLeftShort.innerHTML = '<strong>' + fmtMin(s.remainingMin) + '</strong>';
+    var tempsFull = [], tempsShort = [];
+    if (s.nozzleC != null) {
+      tempsFull.push('Nozzle <strong>' + s.nozzleC + '°C</strong>');
+      tempsShort.push('Noz <strong>' + s.nozzleC + '°</strong>');
+    }
+    if (s.bedC != null) {
+      tempsFull.push('Bed <strong>' + s.bedC + '°C</strong>');
+      tempsShort.push('Bed <strong>' + s.bedC + '°</strong>');
+    }
+    pTempsFull.innerHTML = tempsFull.join('<br>');
+    pTempsShort.innerHTML = tempsShort.join('<br>');
   }
 
   function applyMask(mode, s) {
