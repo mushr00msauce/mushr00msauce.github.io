@@ -27,6 +27,13 @@
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
         integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css"
+      integrity="sha256-qx5w1Z7EBGW65+cDDaLzzPKBM/1QLmK9WY7vut/XpzI=" crossorigin="">
+<script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"
+        integrity="sha256-6ZgdNFWrBbxJPxG37BYUjURFM1ci3B9I7/uKvM+Jbbk=" crossorigin=""></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"
+        integrity="sha256-Hmz4yz61/ZCYeaob82o4P7UGyaWy27+rq85lopTdH8s=" crossorigin=""></script>
+<script src="/assets/js/dark-basemap.js"></script>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -219,10 +226,7 @@
   // ---------- map ----------
   var map = L.map("map", { zoomControl:false, worldCopyJump:true }).setView([39.5, -98.35], 4);
   L.control.zoom({ position:"bottomright" }).addTo(map);
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-    subdomains:"abcd", maxZoom:19,
-    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-  }).addTo(map);
+  addMushboxDarkBasemap(map);
   function dotIcon(cls){ return L.divIcon({ className:"", iconSize:[16,16], iconAnchor:[8,8], html:'<div class="dot ' + cls + '"></div>' }); }
   var pickMarker = null, oldMarker = null;
 
@@ -344,6 +348,7 @@
       + (a.until ? ' until ' + esc(a.until) : ' until you clear it');
     $("now").innerHTML = html;
     $("sendHome").classList.toggle("hidden", !a);
+    $("sendHome").disabled = false;
     // builder has no away support in family.js helpers — home only
     document.querySelector('.modes [data-mode="away"]').classList.toggle("hidden", current.builder);
     setMode(current.builder ? "home" : "away");
@@ -454,8 +459,12 @@
       });
     }).catch(function(e){
       setStatus(e.message, "err");
-      $("save").disabled = false; $("sendHome").disabled = false;
       if(e.status === 409) load();
+    }).finally(function(){
+      // commit() disables these for the round-trip; restore them on success too
+      // so the next person can be edited without reloading the page.
+      $("sendHome").disabled = false;
+      updateSave();
     });
   }
   $("save").addEventListener("click", function(){
