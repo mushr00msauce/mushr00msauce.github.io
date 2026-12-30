@@ -7,11 +7,26 @@
    The relay blurs this same window server-side. When status.blurMask.polygon is
    present it is the exact region for this frame. Otherwise the widget falls
    back to a bed-height lerp. The client blur stays as a second layer, and the
-   info card sits in that region. Open ?maskdebug=1 to outline it. */
+   info card sits in that region. Open ?maskdebug=1 to outline it.
+
+   When status.video is an HLS source, the widget plays that muted live stream
+   in the same 16:9 view. Snapshot polling is the fallback when video is absent
+   (old relay), unsupported, stalled, or failing, and video is retried when it
+   comes back. hls.js is loaded only if a playable HLS source is advertised. */
 (function () {
   'use strict';
   var API = 'https://printcam.themushbox.com';
+  try {
+    var apiOverride = /(?:^|[?&])printcam=([^&]+)/.exec(location.search);
+    if (apiOverride) {
+      var overrideUrl = decodeURIComponent(apiOverride[1]).replace(/\/$/, '');
+      if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(overrideUrl)) API = overrideUrl;
+    }
+  } catch (e) {}
   var STATUS_MS = 10000, FRAME_MS = 2000;
+  var VIDEO_STALL_MS = 8000, VIDEO_RETRY_MS = 8000, VIDEO_START_MS = 10000;
+  var HLS_JS_SRC = 'https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js';
+  var HLS_JS_SRI = 'sha384-OYXwUsBNRex9vwWB4Qxhv5BJQXmysScivKT6Q/AC3xiCOcczxtUcVMrTZ4DbM7M2';
   var root = document.getElementById('mushbox-printcam');
   if (!root) return;
   var hideIdle = root.hasAttribute('data-hide-when-idle');
@@ -72,15 +87,17 @@
     '.mpc[data-s=paused] .mpc-badge{background:rgba(245,165,36,.15);color:#f5a524}' +
     '@keyframes mpcPulse{50%{opacity:.25}}' +
     '.mpc-view{position:relative;aspect-ratio:16/9;background:var(--mpc-bg);display:flex;align-items:center;justify-content:center;overflow:hidden}' +
-    '.mpc-view img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}' +
-    '.mpc-view img.on{display:block}' +
+    '.mpc-view img,.mpc-view video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;background:transparent}' +
+    '.mpc-view img.on,.mpc-view video.on{display:block}' +
+    '.mpc-view video{pointer-events:none}' +
     /* Blurred clone + info card share the moving clip-path so the plate/print stay sharp.
        clip-path + CSS filter is more reliable on mobile Safari than backdrop-filter. */
     '.mpc-room{position:absolute;inset:0;display:none;pointer-events:none;z-index:2;overflow:hidden}' +
     '.mpc-room.on{display:block}' +
-    '.mpc-room img{display:none;filter:blur(' + ROOM_MASK.blurPx + 'px);-webkit-filter:blur(' + ROOM_MASK.blurPx + 'px);' +
+    '.mpc-room img,.mpc-room canvas{display:none;filter:blur(' + ROOM_MASK.blurPx + 'px);-webkit-filter:blur(' + ROOM_MASK.blurPx + 'px);' +
     'transform:scale(1.08);transform-origin:center center}' +
-    '.mpc-room img[src]{display:block}' +
+    '.mpc-room img[src],.mpc-room canvas.on{display:block}' +
+    '.mpc-room canvas{position:absolute;inset:0;width:100%;height:100%}' +
     '.mpc-panel{position:absolute;top:0;left:78%;width:22%;height:100%;box-sizing:border-box;' +
     'display:flex;flex-direction:column;justify-content:flex-start;gap:.28em;' +
     'padding:.55em .5em .6em;background:rgba(6,13,36,.93);color:var(--mpc-text);' +
@@ -133,7 +150,10 @@
       '<div class="mpc-head"><h2 class="mpc-title">Live from the Mushbox print bed</h2>' +
       '<span class="mpc-badge"><i></i><span class="mpc-badge-t">Idle</span></span></div>' +
       '<div class="mpc-view"><img alt="Live view of the 3D printer making Mushbox parts">' +
+        '<video muted playsinline webkit-playsinline autoplay disablepictureinpicture disableremoteplayback ' +
+          'aria-label="Live view of the 3D printer making Mushbox parts"></video>' +
         '<div class="mpc-room"><img alt="">' +
+          '<canvas aria-hidden="true"></canvas>' +
           '<div class="mpc-panel">' +
             '<div class="mpc-p-state"></div>' +
             '<div class="mpc-p-job"></div>' +
@@ -154,8 +174,11 @@
   var box = root.querySelector('.mpc'),
       view = root.querySelector('.mpc-view'),
       img = root.querySelector('.mpc-view > img'),
+      vid = root.querySelector('.mpc-view > video'),
       room = root.querySelector('.mpc-room'),
       blurImg = room.querySelector('img'),
+      blurCanvas = room.querySelector('canvas'),
+      blurCtx = blurCanvas.getContext('2d', { alpha: false }),
       panel = root.querySelector('.mpc-panel'),
       pState = root.querySelector('.mpc-p-state'),
       pJob = root.querySelector('.mpc-p-job'),
@@ -175,8 +198,21 @@
       bar = root.querySelector('.mpc-bar span'),
       stats = root.querySelector('.mpc-stats');
 
+  vid.muted = true;
+  vid.defaultMuted = true;
+  vid.playsInline = true;
+  vid.autoplay = true;
+  vid.controls = false;
+  vid.setAttribute('muted', '');
+  vid.setAttribute('playsinline', '');
+  vid.setAttribute('webkit-playsinline', '');
+
   var current = null, frameTimer = null, loading = false, currentPoly = ROOM_MASK.idlePoly;
   var wrap = root.closest('[data-printcam-wrap]') || root;
+  var hls = null, hlsLoader = null, videoActive = false, videoPlaying = false, playingUrl = '';
+  var videoRetryAt = 0, videoStartAt = 0, stallTimer = null, startWatch = null;
+  var lastMediaTime = -1, lastMediaAdvance = 0, blurRaf = 0, lastBlurDraw = 0;
+  var feedWanted = false, nativeSeekBound = false, videoRetryTimer = null, videoGen = 0;
   function setHidden(h) { wrap.hidden = h; }
 
   function fmtMin(m) {
@@ -344,9 +380,303 @@
     layoutPanel();
   }
 
+  function widgetVisible() {
+    if (document.hidden) return false;
+    if (wrap.hidden || root.hidden) return false;
+    return true;
+  }
+
+  function viewReady() {
+    return img.classList.contains('on') || vid.classList.contains('on');
+  }
+
+  function absUrl(u) {
+    if (!u) return '';
+    if (/^https?:\/\//i.test(u)) return u;
+    return API.replace(/\/$/, '') + (u.charAt(0) === '/' ? u : '/' + u);
+  }
+
+  function videoInfo(s) {
+    var v = s && s.video;
+    if (!v || v.type !== 'hls' || !v.url) return null;
+    return v;
+  }
+
+  function canNativeHls() {
+    try {
+      return !!(vid.canPlayType('application/vnd.apple.mpegurl') || vid.canPlayType('application/x-mpegURL'));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function preferNativeHls() {
+    if (!canNativeHls()) return false;
+    var ua = navigator.userAgent || '';
+    if (/iP(hone|ad|od)/.test(ua)) return true;
+    if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) return true;
+    return /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|EdgiOS|Firefox|FxiOS|OPR|Android/i.test(ua);
+  }
+
+  function loadHlsJs() {
+    if (window.Hls) return Promise.resolve(window.Hls);
+    if (hlsLoader) return hlsLoader;
+    hlsLoader = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = HLS_JS_SRC;
+      s.integrity = HLS_JS_SRI;
+      s.crossOrigin = 'anonymous';
+      s.async = true;
+      s.onload = function () {
+        if (window.Hls) resolve(window.Hls);
+        else reject(new Error('hls.js missing'));
+      };
+      s.onerror = function () {
+        hlsLoader = null;
+        reject(new Error('hls.js failed'));
+      };
+      document.head.appendChild(s);
+    });
+    return hlsLoader;
+  }
+
+  function stopBlurLoop() {
+    if (blurRaf) cancelAnimationFrame(blurRaf);
+    blurRaf = 0;
+    blurCanvas.classList.remove('on');
+  }
+
+  function drawBlurFrame() {
+    if (!videoPlaying || vid.readyState < 2 || !vid.videoWidth) return;
+    if (blurCanvas.width !== vid.videoWidth || blurCanvas.height !== vid.videoHeight) {
+      blurCanvas.width = vid.videoWidth;
+      blurCanvas.height = vid.videoHeight;
+    }
+    try { blurCtx.drawImage(vid, 0, 0, blurCanvas.width, blurCanvas.height); } catch (e) {}
+    blurCanvas.classList.add('on');
+    if (blurImg.getAttribute('src')) blurImg.removeAttribute('src');
+  }
+
+  function startBlurLoop() {
+    stopBlurLoop();
+    lastBlurDraw = 0;
+    function tick(now) {
+      if (!videoActive) return;
+      if (!now || now - lastBlurDraw >= 80) {
+        lastBlurDraw = now || 0;
+        drawBlurFrame();
+      }
+      blurRaf = requestAnimationFrame(tick);
+    }
+    blurRaf = requestAnimationFrame(tick);
+  }
+
+  function stopStallWatch() {
+    clearInterval(stallTimer);
+    stallTimer = null;
+    clearTimeout(startWatch);
+    startWatch = null;
+  }
+
+  function startStallWatch() {
+    stopStallWatch();
+    lastMediaTime = -1;
+    lastMediaAdvance = Date.now();
+    videoStartAt = Date.now();
+    startWatch = setTimeout(function () {
+      if (videoActive && !videoPlaying) failVideo('start');
+    }, VIDEO_START_MS);
+    stallTimer = setInterval(function () {
+      if (!videoActive || !widgetVisible()) return;
+      if (!videoPlaying) {
+        if (Date.now() - videoStartAt > VIDEO_START_MS) failVideo('start');
+        return;
+      }
+      var t = vid.currentTime;
+      if (!vid.paused && t !== lastMediaTime) {
+        lastMediaTime = t;
+        lastMediaAdvance = Date.now();
+      } else if (Date.now() - lastMediaAdvance > VIDEO_STALL_MS) {
+        failVideo('stall');
+      }
+    }, 1000);
+  }
+
+  function destroyHls() {
+    if (hls) {
+      try { hls.destroy(); } catch (e) {}
+      hls = null;
+    }
+  }
+
+  function resetVideoEl() {
+    try { vid.pause(); } catch (e) {}
+    if (vid.getAttribute('src')) {
+      vid.removeAttribute('src');
+      try { vid.load(); } catch (e) {}
+    }
+    vid.classList.remove('on');
+  }
+
+  function stopVideo() {
+    videoGen++;
+    videoActive = false;
+    videoPlaying = false;
+    playingUrl = '';
+    stopStallWatch();
+    stopBlurLoop();
+    destroyHls();
+    resetVideoEl();
+  }
+
+  function seekNativeLive() {
+    try {
+      if (!vid.seekable || !vid.seekable.length) return;
+      var end = vid.seekable.end(vid.seekable.length - 1);
+      var start = vid.seekable.start(0);
+      if (end - vid.currentTime > 3) vid.currentTime = Math.max(start, end - 1.5);
+    } catch (e) {}
+  }
+
+  function playVideoEl() {
+    var gen = videoGen;
+    var p = vid.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(function (err) {
+        if (!videoActive || gen !== videoGen) return;
+        /* hls.js often interrupts the first play() with a new load; retry. */
+        if (err && (err.name === 'AbortError' || err.name === 'NotAllowedError')) {
+          setTimeout(function () {
+            if (videoActive && gen === videoGen && vid.paused) playVideoEl();
+          }, 180);
+          return;
+        }
+        failVideo('play');
+      });
+    }
+  }
+
+  function onVideoPlaying() {
+    if (!videoActive) return;
+    videoPlaying = true;
+    videoRetryAt = 0;
+    clearTimeout(startWatch);
+    startWatch = null;
+    vid.classList.add('on');
+    img.classList.remove('on');
+    room.classList.add('on');
+    if (ROOM_MASK.debug) debugSvg.classList.add('on');
+    msg.innerHTML = '';
+    startBlurLoop();
+    layoutPanel();
+  }
+
+  function attachNative(url) {
+    vid.crossOrigin = 'anonymous';
+    if (!nativeSeekBound) {
+      nativeSeekBound = true;
+      vid.addEventListener('loadedmetadata', seekNativeLive);
+    }
+    vid.src = url;
+    playVideoEl();
+  }
+
+  function attachHlsJs(Hls, url) {
+    if (!Hls || !Hls.isSupported()) {
+      if (canNativeHls()) attachNative(url);
+      else failVideo('unsupported');
+      return;
+    }
+    destroyHls();
+    hls = new Hls({
+      enableWorker: true,
+      lowLatencyMode: false,
+      liveSyncDurationCount: 2,
+      liveMaxLatencyDurationCount: 5,
+      liveDurationInfinity: true,
+      maxBufferLength: 6,
+      maxMaxBufferLength: 10,
+      backBufferLength: 0,
+      manifestLoadingTimeOut: 8000,
+      levelLoadingTimeOut: 8000,
+      fragLoadingTimeOut: 10000
+    });
+    var gen = videoGen;
+    hls.on(Hls.Events.ERROR, function (_e, data) {
+      if (!videoActive || gen !== videoGen || !data || !data.fatal) return;
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        try { hls.startLoad(); } catch (e) { failVideo('network'); }
+      } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+        try { hls.recoverMediaError(); } catch (e) { failVideo('media'); }
+      } else {
+        failVideo('fatal');
+      }
+    });
+    hls.on(Hls.Events.MANIFEST_PARSED, function () {
+      if (videoActive && gen === videoGen) playVideoEl();
+    });
+    hls.loadSource(url);
+    hls.attachMedia(vid);
+  }
+
+  function startVideo(info) {
+    var url = absUrl(info.url);
+    if (!url) {
+      failVideo('url');
+      return;
+    }
+    if (videoActive && playingUrl === url) return;
+    stopFrames();
+    stopVideo();
+    videoActive = true;
+    playingUrl = url;
+    var gen = videoGen;
+    startStallWatch();
+    if (preferNativeHls()) {
+      attachNative(url);
+      return;
+    }
+    loadHlsJs().then(function (Hls) {
+      if (!videoActive || playingUrl !== url || gen !== videoGen) return;
+      attachHlsJs(Hls, url);
+    }).catch(function () {
+      if (!videoActive || playingUrl !== url || gen !== videoGen) return;
+      if (canNativeHls()) attachNative(url);
+      else failVideo('hlsjs');
+    });
+  }
+
+  function scheduleVideoRetry() {
+    clearTimeout(videoRetryTimer);
+    videoRetryTimer = setTimeout(function () {
+      if (feedWanted && current && widgetVisible()) syncFeed(current);
+    }, VIDEO_RETRY_MS + 40);
+  }
+
+  function failVideo() {
+    if (!videoActive && !videoPlaying) {
+      videoRetryAt = Date.now() + VIDEO_RETRY_MS;
+      scheduleVideoRetry();
+      if (feedWanted && widgetVisible()) startFrames();
+      return;
+    }
+    stopVideo();
+    videoRetryAt = Date.now() + VIDEO_RETRY_MS;
+    scheduleVideoRetry();
+    if (feedWanted && widgetVisible()) {
+      if (img.getAttribute('src')) {
+        img.classList.add('on');
+        room.classList.add('on');
+      }
+      startFrames();
+    }
+  }
+
   function showFrame(src) {
+    if (videoPlaying) return;
     img.src = src;
     blurImg.src = src;
+    blurCanvas.classList.remove('on');
     img.classList.add('on');
     room.classList.add('on');
     if (ROOM_MASK.debug) debugSvg.classList.add('on');
@@ -358,6 +688,30 @@
     room.classList.remove('on');
     debugSvg.classList.remove('on');
     blurImg.removeAttribute('src');
+    stopBlurLoop();
+  }
+
+  function stopFeed() {
+    feedWanted = false;
+    clearTimeout(videoRetryTimer);
+    videoRetryTimer = null;
+    stopFrames();
+    stopVideo();
+  }
+
+  function syncFeed(s) {
+    feedWanted = true;
+    if (!widgetVisible()) {
+      stopFrames();
+      stopVideo();
+      return;
+    }
+    var info = videoInfo(s);
+    if (info && Date.now() >= videoRetryAt) startVideo(info);
+    else {
+      if (videoActive) stopVideo();
+      startFrames();
+    }
   }
 
   function setMode(mode, s) {
@@ -377,13 +731,14 @@
       stats.innerHTML = parts.join('');
       fillPanel(mode, s);
       room.classList.add('on');
-      if (!img.classList.contains('on')) {
+      if (!viewReady()) {
         msg.innerHTML = '<span class="mpc-shroom">🍄</span><b>Connecting to the camera…</b>';
       }
-      startFrames();
+      syncFeed(s);
     } else {
-      stopFrames();
+      stopFeed();
       hideFrame();
+      vid.classList.remove('on');
       if (mode === 'offline') {
         badge.textContent = 'Offline';
         msg.innerHTML = '<span class="mpc-shroom">🍄</span><b>Print cam is offline</b>Check back soon.';
@@ -396,7 +751,7 @@
   }
 
   function loadFrame() {
-    if (loading || document.hidden) return;
+    if (loading || !widgetVisible() || videoPlaying) return;
     loading = true;
     var next = new Image();
     next.onload = function () { showFrame(next.src); msg.innerHTML = ''; loading = false; };
@@ -418,10 +773,22 @@
       .catch(function () { setMode('offline', current || {}); });
   }
 
+  vid.addEventListener('playing', onVideoPlaying);
+  vid.addEventListener('error', function () {
+    if (videoActive && (hls || vid.getAttribute('src') || vid.src)) failVideo('error');
+  });
+
   if (window.ResizeObserver) new ResizeObserver(layoutPanel).observe(view);
   else window.addEventListener('resize', layoutPanel);
 
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) { poll(); } });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      stopFrames();
+      stopVideo();
+    } else {
+      poll();
+    }
+  });
   applyMask('idle', {});
   setMode('idle', {});
   setHidden(hideIdle);
